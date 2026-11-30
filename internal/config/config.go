@@ -185,7 +185,8 @@ type Routing struct {
 }
 
 type Logging struct {
-	Level         string `yaml:"level" json:"level"`
+	Level         string `yaml:"level" json:"level"`                       // debug | info | warn | error
+	Format        string `yaml:"format,omitempty" json:"format,omitempty"` // text (default) | json
 	RetentionDays int    `yaml:"retention_days" json:"retention_days"`
 	CaptureBodies bool   `yaml:"capture_bodies" json:"capture_bodies"` // store request/response bodies of failed requests
 }
@@ -356,6 +357,22 @@ func (c *Config) Validate() error {
 	}
 	if c.Logging.RetentionDays <= 0 {
 		c.Logging.RetentionDays = def.Logging.RetentionDays
+	}
+	c.Logging.Level = strings.ToLower(strings.TrimSpace(c.Logging.Level))
+	switch c.Logging.Level {
+	case "":
+		c.Logging.Level = def.Logging.Level
+	case "warning":
+		c.Logging.Level = "warn"
+	case "debug", "info", "warn", "error":
+	default:
+		errs = append(errs, fmt.Errorf("logging.level %q: must be debug, info, warn or error", c.Logging.Level))
+	}
+	c.Logging.Format = strings.ToLower(strings.TrimSpace(c.Logging.Format))
+	switch c.Logging.Format {
+	case "", "text", "json":
+	default:
+		errs = append(errs, fmt.Errorf("logging.format %q: must be text or json", c.Logging.Format))
 	}
 	seen := map[string]bool{}
 	for i := range c.Providers {

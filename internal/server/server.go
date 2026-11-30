@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Project-by-Myself/clirouter/internal/alerts"
+	"github.com/Project-by-Myself/clirouter/internal/buildinfo"
 	"github.com/Project-by-Myself/clirouter/internal/config"
 	"github.com/Project-by-Myself/clirouter/internal/ir"
 	"github.com/Project-by-Myself/clirouter/internal/proxy"
@@ -25,7 +26,8 @@ import (
 	"github.com/Project-by-Myself/clirouter/internal/usage"
 )
 
-const Version = "0.1.0"
+// Version of the running binary (see internal/buildinfo).
+var Version = buildinfo.Version
 
 type Server struct {
 	path    string
@@ -47,6 +49,9 @@ type Server struct {
 	// ListenAddr is the address actually listened on (it differs from the
 	// config's listen when overridden by --listen, which is not persisted).
 	ListenAddr string
+	// OnConfig, when set, is called with every configuration that takes
+	// effect after a reload (e.g. to apply logging.level without a restart).
+	OnConfig func(*config.Config)
 
 	adminFails  *failLimiter
 	clientFails *failLimiter
@@ -274,6 +279,9 @@ func (s *Server) swap(cfg *config.Config) {
 	s.h.SetRuntime(proxy.NewRuntime(cfg, router.New(cfg, old.Router, s.oauth), clients))
 	s.h.Usage.Sync(cfg)
 	s.applyAlerts(cfg)
+	if s.OnConfig != nil {
+		s.OnConfig(cfg)
+	}
 }
 
 // Watch polls the config file and reloads on change (no fsnotify dependency;

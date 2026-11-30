@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Project-by-Myself/clirouter/internal/buildinfo"
 	"github.com/Project-by-Myself/clirouter/internal/config"
 	"github.com/Project-by-Myself/clirouter/internal/store"
 )
@@ -119,6 +120,7 @@ func (s *Server) adminStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	jsonOK(w, map[string]any{
 		"version":          Version,
+		"build":            buildinfo.Info(),
 		"uptime_s":         int64(time.Since(s.started).Seconds()),
 		"listen":           listen,
 		"config_path":      s.path,
