@@ -34,6 +34,9 @@ type Kind byte
 const (
 	Key      Kind = 'k'
 	Provider Kind = 'p'
+	// EndUser subjects are people a service key acts for. They are created
+	// on first use (Ensure) and survive config reloads.
+	EndUser Kind = 'u'
 )
 
 type id struct {
@@ -124,6 +127,18 @@ func (t *Tracker) Sync(cfg *config.Config) {
 	for _, p := range cfg.Providers {
 		want[id{Provider, p.ID}] = config.NormPeriod(p.BudgetPeriod)
 	}
+	eu := &cfg.EndUsers
+	for _, u := range eu.Users {
+		if tier, _ := eu.TierFor(u.ID); tier != nil {
+			want[id{EndUser, u.ID}] = config.NormPeriod(tier.BudgetPeriod)
+		} else {
+			want[id{EndUser, u.ID}] = config.PeriodMonthly
+		}
+	}
+	defPeriod := config.PeriodMonthly
+	if tier := eu.Tier(eu.DefaultTier); tier != nil {
+		defPeriod = config.NormPeriod(tier.BudgetPeriod)
+	}
 	now := t.now()
 	type job struct {
 		id     id
@@ -133,6 +148,10 @@ func (t *Tracker) Sync(cfg *config.Config) {
 	t.mu.Lock()
 	for k := range t.subj {
 		if _, ok := want[k]; !ok {
+			if k.kind == EndUser {
+				want[k] = defPeriod // unlisted person seen earlier: default tier
+				continue
+			}
 			delete(t.subj, k)
 		}
 	}
@@ -153,11 +172,49 @@ func (t *Tracker) Sync(cfg *config.Config) {
 		}
 		t.mu.Lock()
 		if old, ok := t.subj[j.id]; ok {
-			s.inflight, s.recent, s.lastUsed = old.inflight, old.recent, old.lastUsed
+			// Update in place: in-flight requests hold this pointer in their
+			// release func, and the RPM/TPM windows must carry over.
+			old.period, old.start, old.end = s.period, s.start, s.end
+			old.cur, old.dayStart, old.today = s.cur, s.dayStart, s.today
+		} else {
+			t.subj[j.id] = s
 		}
-		t.subj[j.id] = s
 		t.mu.Unlock()
 	}
+}
+
+// Ensure makes sure a subject exists with the given budget period, loading
+// its totals from the store when it is new or its period changed. It reads
+// SQLite at most once per subject and period, so it suits subjects that
+// appear at runtime (end users) rather than from config.
+func (t *Tracker) Ensure(kind Kind, name, period string) {
+	period = config.NormPeriod(period)
+	k := id{kind, name}
+	t.mu.Lock()
+	s, ok := t.subj[k]
+	t.mu.Unlock()
+	if ok && s.period == period {
+		return
+	}
+	now := t.now()
+	start, end := Bounds(period, now)
+	day := dayOf(now)
+	n := &subject{period: period, start: start, end: end, dayStart: day}
+	if t.load != nil {
+		n.cur = t.load(kind, name, start)
+		n.today = t.load(kind, name, day)
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if old, ok := t.subj[k]; ok {
+		if old.period == period {
+			return // another request loaded it meanwhile
+		}
+		old.period, old.start, old.end = n.period, n.start, n.end
+		old.cur, old.dayStart, old.today = n.cur, n.dayStart, n.today
+		return
+	}
+	t.subj[k] = n
 }
 
 // get returns the subject, rolling its windows over when needed. Caller holds mu.

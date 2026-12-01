@@ -1,3 +1,5 @@
+<img src="docs/images/logo.svg" width="72" alt="clirouter logo" align="left" />
+
 # clirouter
 
 **A fast, single-binary LLM gateway for coding agents.**
@@ -10,6 +12,8 @@ formats on the fly. It ships as one Go binary (~13 MB, ~25 MB RAM) with an embed
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
 
 ![clirouter dashboard — Overview](docs/images/overview.png)
+
+> 🇻🇳 **Hướng dẫn sử dụng tiếng Việt** (có ảnh từng bước): [docs/huong-dan-su-dung.md](docs/huong-dan-su-dung.md)
 
 ## Features
 
@@ -100,27 +104,68 @@ A request flows like this:
 
 ## Quick start
 
-Requirements: Go 1.27+, and Node 20+ to build the dashboard.
+**Install a release** (Linux/macOS; verifies the SHA-256 checksum):
 
 ```bash
-git clone https://github.com/Project-by-Myself/clirouter.git
-cd clirouter
-make build          # builds the dashboard, then bin/clirouter
-./bin/clirouter     # first run creates ~/.clirouter/config.yaml
+curl -fsSL https://raw.githubusercontent.com/Project-by-Myself/clirouter/main/scripts/install.sh | sh
+clirouter            # first run creates ~/.clirouter/config.yaml
+```
+
+Windows: download the `.zip` from [Releases](https://github.com/Project-by-Myself/clirouter/releases).
+
+**Docker:**
+
+```bash
+docker run -d --name clirouter -p 8317:8317 -v clirouter-data:/data ghcr.io/project-by-myself/clirouter:latest
+```
+
+or `docker compose -f deploy/docker-compose.yml up -d`. The container listens on all interfaces,
+so an admin password is generated into `/data/config.yaml` on first start.
+
+**Linux service:** see [`deploy/systemd/clirouter.service`](deploy/systemd/clirouter.service)
+(runs as a dedicated user with systemd sandboxing).
+
+**From source** (Go 1.27+, Node 20+):
+
+```bash
+git clone https://github.com/Project-by-Myself/clirouter.git && cd clirouter
+make build && ./bin/clirouter
 ```
 
 Then:
 
 1. Open **http://127.0.0.1:8317**.
-2. **Providers → Add provider**: pick a type, then paste one or more API keys.
+2. **Providers → Add provider**: pick a vendor under *Quick setup* (Anthropic, OpenAI, Gemini, Claude/ChatGPT
+   subscriptions, OpenRouter, DeepSeek, Groq,
+   Mistral, xAI, Z.ai, Moonshot, Qwen, local LM Studio/vLLM/Ollama…) or a type, paste one or more
+   API keys, then **Fetch models** to pick from the upstream's own model list.
 3. **Settings → Client API keys → Generate key**, if anything other than this machine will
    connect.
 4. **Playground**: send a test message.
-5. **Integrations**: copy the config for your tool. The Overview page walks you through these
-   steps.
+5. Run your tool through the gateway: `clirouter claude` or `clirouter codex`, or copy the
+   config from **Integrations**.
 
-Flags: `--config <path>` (default `~/.clirouter/config.yaml`) and `--listen <host:port>`.
-Cross-compile release binaries for macOS, Linux and Windows with `make release`.
+### Command line
+
+| Command | What it does |
+|---|---|
+| `clirouter` / `clirouter serve` | Run the gateway (`--config`, `--listen`) |
+| `clirouter claude [--model M] [-- ARGS]` | Start Claude Code pointed at clirouter (no shell profile edits) |
+| `clirouter codex [--model M] [-- ARGS]` | Start Codex CLI pointed at clirouter (no `config.toml` edits) |
+| `clirouter env [--shell sh\|fish\|powershell]` | Print the Claude Code exports |
+| `clirouter healthcheck` | Exit 0 when `/healthz` answers (container health checks) |
+| `clirouter version` | Version, commit and build date |
+
+`claude`, `codex` and `env` take `--url` and `--key` for a remote gateway, or read
+`CLIROUTER_URL`, `CLIROUTER_API_KEY` and `CLIROUTER_MODEL`. `serve` reads `CLIROUTER_CONFIG` and
+`CLIROUTER_LISTEN`.
+
+### Releases
+
+Push a tag such as `v0.2.0`: the Release workflow builds archives for macOS, Linux and Windows
+with `SHA256SUMS`, publishes a GitHub release and pushes a multi-arch image to
+`ghcr.io/project-by-myself/clirouter`. Locally, `make release VERSION=0.2.0` produces the same
+archives in `dist/`.
 
 ## Connect your tools
 
@@ -189,6 +234,47 @@ curl -X POST http://127.0.0.1:8317/admin/api/keys \
 curl -X PATCH http://127.0.0.1:8317/admin/api/keys/alice -d '{"disabled":true}'
 ```
 
+## Per-person budgets for shared service keys
+
+When one backend (a CRM assistant, n8n, a chat bot) serves many people through one key, give
+each *person* their own limits instead of handing out keys:
+
+```yaml
+api_keys:
+  - name: svc-crm
+    key: sha256:…
+    end_users: required        # "" (off, default) | on | required
+
+end_users:
+  default_tier: light          # for people without an assigned tier
+  require_known: false         # true = refuse ids that are not listed below
+  forward_ids: false           # false = strip the id before calling the upstream
+  tiers:
+    - {name: light,    budget_usd: 2,  budget_period: monthly, rpm: 5}
+    - {name: standard, budget_usd: 10, rpm: 20}
+    - {name: power,    budget_usd: 30, rpm: 60, models: ["fm-*"]}
+  users:
+    - {id: an@company.com, tier: power, note: Sales lead}
+    - {id: left@company.com, blocked: true}
+```
+
+The app names the person in the OpenAI `user` field, Anthropic `metadata.user_id`, or the
+`X-Clirouter-End-User` header (any format, takes precedence). Ids are matched
+case-insensitively. A person over budget gets `402`, over their rate `429`, blocked or
+unregistered `403`; a `required` key without an id gets `400`. Usage is kept per person and
+day, survives restarts, and shows on the **End users** page, where tiers can be edited and
+people assigned, blocked or removed. Scripts can do the same:
+
+```bash
+curl -X PUT http://127.0.0.1:8317/admin/api/end-users/an@company.com \
+  -H "Authorization: Bearer $CLIROUTER_ADMIN_PASSWORD" -d '{"tier":"standard"}'
+curl -X PUT …/admin/api/end-users/left@company.com -d '{"blocked":true}'
+curl …/admin/api/end-users?range=30d          # everyone, with usage and status
+```
+
+Keys with `end_users` off (the default, e.g. personal Claude Code keys) ignore these fields:
+Claude Code sends a random `metadata.user_id` per session.
+
 ## Configuration
 
 Everything lives in `~/.clirouter/config.yaml`. The dashboard edits the same file. Values written
@@ -252,7 +338,8 @@ routing:
   max_body_mb: 64
 
 logging:
-  level: info
+  level: info               # debug | info | warn | error — applied on reload
+  format: text              # text | json (for log shippers) — applied at startup
   retention_days: 14
   capture_bodies: false     # store bodies of failed requests for debugging
 

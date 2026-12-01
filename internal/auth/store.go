@@ -18,10 +18,12 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Project-by-Myself/clirouter/internal/buildinfo"
 )
 
 // Version is reported in the User-Agent of every request this package makes.
-var Version = "0.1.0"
+var Version = buildinfo.Version
 
 // UserAgent is the honest client identifier used after (and during) login.
 func UserAgent() string { return "clirouter/" + Version }

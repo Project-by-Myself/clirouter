@@ -1,0 +1,23 @@
+# docker compose -f deploy/docker-compose.yml up -d
+# Dashboard: http://<host>:8317 — the admin password is generated on first
+# start into /data/config.yaml. The image is distroless (no shell), so read it with:
+#   docker cp clirouter:/data/config.yaml - | tar -xO | grep admin_password
+services:
+  clirouter:
+    image: ghcr.io/project-by-myself/clirouter:latest
+    # build: ..            # or build from this checkout
+    container_name: clirouter
+    restart: unless-stopped
+    ports:
+      - "8317:8317"        # bind to "127.0.0.1:8317:8317" to keep it local
+    volumes:
+      - clirouter-data:/data
+    environment:
+      CLIROUTER_LISTEN: 0.0.0.0:8317
+      # Provider keys referenced as env:NAME in config.yaml:
+      # ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      # OPENAI_API_KEY: ${OPENAI_API_KEY}
+    stop_grace_period: 40s
+
+volumes:
+  clirouter-data:

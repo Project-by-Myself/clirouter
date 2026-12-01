@@ -8,6 +8,7 @@ import type { AccountStatus, QuotaWindow } from "../types";
 import { Badge, Empty, ErrorNote, useConfirm, useToast } from "../ui";
 import OAuthAccounts from "./OAuthAccounts";
 import { fmtAgo, fmtCountdown, fmtDateTime, fmtNum, fmtTime } from "../util";
+import { ProviderLogoFor } from "../brand";
 
 type Health = "ok" | "cooling" | "error";
 
@@ -121,6 +122,7 @@ export default function Accounts() {
           return (
           <div className="card" key={prov}>
             <div className="card-head">
+              <ProviderLogoFor id={prov} size={28} />
               <h2 className="mono">{prov}</h2>
               <span className="faint small">
                 {accs.length} {accs.length === 1 ? t("acc.accountLc") : t("acc.accountsLc")}

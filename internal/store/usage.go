@@ -22,13 +22,56 @@ func (s *Store) UsageSince(ctx context.Context, byProvider bool, name string, si
 	if byProvider {
 		col = "provider"
 	}
+	return s.usageSince(ctx, "usage_daily", col, name, since)
+}
+
+// EndUserUsageSince sums one end user's usage (across client keys) since
+// the local day containing since.
+func (s *Store) EndUserUsageSince(ctx context.Context, user string, since time.Time) (UsageTotals, error) {
+	return s.usageSince(ctx, "usage_end_user", "end_user", user, since)
+}
+
+func (s *Store) usageSince(ctx context.Context, table, col, name string, since time.Time) (UsageTotals, error) {
 	var t UsageTotals
 	day := "0000-00-00"
 	if !since.IsZero() {
 		day = since.Local().Format(time.DateOnly)
 	}
-	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(requests),0), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0), COALESCE(SUM(cost),0) FROM usage_daily WHERE `+col+` = ? AND day >= ?`, name, day).Scan(&t.Requests, &t.Input, &t.Output, &t.Cost)
+	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(requests),0), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0), COALESCE(SUM(cost),0) FROM `+table+` WHERE `+col+` = ? AND day >= ?`, name, day).Scan(&t.Requests, &t.Input, &t.Output, &t.Cost)
 	return t, err
+}
+
+// EndUserRow is one person's usage in a report.
+type EndUserRow struct {
+	EndUser  string  `json:"end_user"`
+	Requests int64   `json:"requests"`
+	Errors   int64   `json:"errors"`
+	Input    int64   `json:"input_tokens"`
+	Output   int64   `json:"output_tokens"`
+	Cost     float64 `json:"cost_usd"`
+	LastDay  string  `json:"last_day"`
+}
+
+// EndUserUsage lists people with usage since a day, most expensive first.
+func (s *Store) EndUserUsage(ctx context.Context, since time.Time, limit int) ([]EndUserRow, error) {
+	if limit <= 0 || limit > 5000 {
+		limit = 1000
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT end_user, SUM(requests), SUM(errors), SUM(input_tokens), SUM(output_tokens), SUM(cost), MAX(day)
+FROM usage_end_user WHERE day >= ? GROUP BY end_user ORDER BY 6 DESC, 2 DESC LIMIT ?`, since.Local().Format(time.DateOnly), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []EndUserRow{}
+	for rows.Next() {
+		var r EndUserRow
+		if err := rows.Scan(&r.EndUser, &r.Requests, &r.Errors, &r.Input, &r.Output, &r.Cost, &r.LastDay); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }
 
 type UsageRow struct {

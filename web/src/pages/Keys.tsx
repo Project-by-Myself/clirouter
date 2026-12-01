@@ -11,6 +11,7 @@ import { useConfig, useStatus } from "../store";
 import { BUDGET_PERIODS, type BudgetPeriod, type ClientKey, type Config, type KeyPatch, type KeyStatus, type KeyUsage } from "../types";
 import { Badge, CopyButton, Drawer, Empty, ErrorNote, Field, Meter, Switch, useConfirm, useToast, type Tone } from "../ui";
 import { endOfDayISO, fmtAgo, fmtNum, fmtUsd, isLoopbackListen, isMasked, maskHint, publicBase, toDateInput } from "../util";
+import { clientModelIds } from "../modelselect";
 
 /* ---------- helpers ---------- */
 
@@ -100,6 +101,7 @@ interface Form {
   max_parallel: string;
   expires: string;
   disabled: boolean;
+  end_users: "" | "on" | "required";
 }
 
 function toForm(k: ClientKey | null, n: number): Form {
@@ -116,6 +118,7 @@ function toForm(k: ClientKey | null, n: number): Form {
     max_parallel: k?.max_parallel ? String(k.max_parallel) : "",
     expires: toDateInput(k?.expires_at),
     disabled: !!k?.disabled,
+    end_users: k?.end_users || "",
   };
 }
 
@@ -146,6 +149,7 @@ function toPatch(f: Form): KeyPatch {
     max_parallel: Math.round(num(f.max_parallel)),
     expires_at: endOfDayISO(f.expires),
     disabled: f.disabled,
+    end_users: f.end_users,
   };
 }
 
@@ -347,7 +351,7 @@ export default function Keys() {
           form={editing}
           setForm={setEditing}
           config={config}
-          suggestions={models.map((m) => m.id)}
+          suggestions={clientModelIds(models)}
           onClose={() => setEditing(null)}
           onSave={async (f) => {
             const patch = toPatch(f);
@@ -512,6 +516,16 @@ function KeyDrawer({
             )}
           </Field>
         </div>
+
+        <Field label={t("keys.endUsers")} hint={t("keys.endUsersHint")}>
+          {(id, d) => (
+            <select id={id} aria-describedby={d} className="input" value={form.end_users} onChange={(e) => set("end_users", e.target.value as Form["end_users"])}>
+              <option value="">{t("keys.endUsersOff")}</option>
+              <option value="on">{t("keys.endUsersOn")}</option>
+              <option value="required">{t("keys.endUsersRequired")}</option>
+            </select>
+          )}
+        </Field>
 
         <div className="section-title">{t("keys.rateSec")}</div>
         <div className="grid-3">

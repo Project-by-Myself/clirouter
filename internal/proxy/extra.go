@@ -1,10 +1,12 @@
 package proxy
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/tidwall/gjson"
 
@@ -44,7 +46,11 @@ func (h *Handler) CountTokens(w http.ResponseWriter, r *http.Request) {
 			if t.Model != model {
 				b = []byte(strings.Replace(string(body), `"`+model+`"`, `"`+t.Model+`"`, 1))
 			}
-			req, err := upstream.Build(r.Context(), a, ir.FormatAnthropic, t.Model, b, false, r.Header)
+			// count_tokens is answered in well under a second; never let a
+			// hung upstream hold the client (it has an estimate fallback).
+			ctx, cancel := context.WithTimeout(r.Context(), countTokensTimeout)
+			defer cancel()
+			req, err := upstream.Build(ctx, a, ir.FormatAnthropic, t.Model, b, false, r.Header)
 			if err != nil {
 				break
 			}
@@ -66,3 +72,5 @@ func (h *Handler) CountTokens(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]int{"input_tokens": max(len(body)/4, 1)})
 }
+
+const countTokensTimeout = 15 * time.Second

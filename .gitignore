@@ -5,3 +5,4 @@
 *.db-shm
 web/node_modules/
 .claude/
+.DS_Store

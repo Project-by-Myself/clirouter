@@ -62,8 +62,26 @@ export default function Combos() {
   }, [config, draft]);
 
   const suggestions = useMemo<Suggestion[]>(() => {
-    const s: Suggestion[] = models.map((m) => ({ value: m.id, hint: m.owner }));
-    for (const p of config?.providers || []) s.push({ value: `${p.id}/`, hint: t("combo.provPrefix") });
+    // Targets are best pinned to a provider, so every provider/model pair is
+    // offered first, then combos, aliases and plain names (any provider).
+    const s: Suggestion[] = [];
+    const seen = new Set<string>();
+    const push = (x: Suggestion) => {
+      if (!seen.has(x.value)) {
+        seen.add(x.value);
+        s.push(x);
+      }
+    };
+    for (const p of config?.providers || []) {
+      if (p.disabled) continue;
+      for (const m of [...p.models, ...Object.keys(p.model_map || {})]) push({ value: `${p.id}/${m}`, hint: p.id });
+    }
+    for (const m of models) {
+      if (m.kind === "combo" || m.owner === "combo") push({ value: m.id, hint: "combo" });
+      else if (m.kind === "alias" || m.owner === "alias") push({ value: m.id, hint: m.target ? `alias → ${m.target}` : "alias" });
+      else if (m.kind !== "pinned") push({ value: m.id, hint: t("combo.anyProvider") });
+    }
+    for (const p of config?.providers || []) push({ value: `${p.id}/`, hint: t("combo.provPrefix") });
     return s;
   }, [models, config, t]);
 
@@ -137,8 +155,8 @@ export default function Combos() {
                     <div className="field" style={{ width: 170 }}>
                       <label htmlFor={`combo-strat-${i}`}>{t("combo.strategy")}</label>
                       <select id={`combo-strat-${i}`} className="input" value={c.strategy || "fallback"} onChange={(e) => setCombo(i, { strategy: e.target.value })}>
-                        <option value="fallback">fallback</option>
-                        <option value="round-robin">round-robin</option>
+                        <option value="fallback">{t("combo.optFallback")}</option>
+                        <option value="round-robin">{t("combo.optRR")}</option>
                       </select>
                     </div>
                     <button className="btn ghost danger" onClick={() => removeCombo(i)} aria-label={t("combo.deleteTitle", { n: c.name || String(i + 1) })}>

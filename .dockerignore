@@ -1,0 +1,13 @@
+.git
+.github
+.claude
+bin
+dist
+data
+docs
+web/node_modules
+web/dist
+**/.DS_Store
+*.db
+*.db-wal
+*.db-shm

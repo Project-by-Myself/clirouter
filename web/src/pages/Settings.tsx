@@ -282,9 +282,9 @@ export default function Settings() {
             <Field label="strategy" hint={t(`set.strat.${draft.routing.strategy}` as Key) || ""}>
               {(id, d) => (
                 <select id={id} aria-describedby={d} className="input" value={draft.routing.strategy} onChange={(e) => set("routing", { ...draft.routing, strategy: e.target.value })}>
-                  <option value="round-robin">round-robin</option>
-                  <option value="fill-first">fill-first</option>
-                  <option value="least-busy">least-busy</option>
+                  <option value="round-robin">{t("set.optRR")}</option>
+                  <option value="fill-first">{t("set.optFill")}</option>
+                  <option value="least-busy">{t("set.optBusy")}</option>
                 </select>
               )}
             </Field>
@@ -311,7 +311,7 @@ export default function Settings() {
                 <select id={id} className="input" value={draft.logging.level} onChange={(e) => set("logging", { ...draft.logging, level: e.target.value })}>
                   {["debug", "info", "warn", "error"].map((l) => (
                     <option key={l} value={l}>
-                      {l}
+                      {t(`set.lvl.${l}` as Key)}
                     </option>
                   ))}
                 </select>

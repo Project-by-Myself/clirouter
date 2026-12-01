@@ -56,7 +56,7 @@ function SetupGuide({ hasRequests }: { hasRequests: boolean }) {
   if (!status || !config || dismissed === "1") return null;
   const steps: { done: boolean; to: string; title: Key; body: Key; cta: Key }[] = [
     { done: status.providers > 0, to: "/providers", title: "setup.s1", body: "setup.s1b", cta: "setup.s1c" },
-    { done: config.api_keys.length > 0, to: "/settings", title: "setup.s2", body: "setup.s2b", cta: "setup.s2c" },
+    { done: config.api_keys.length > 0, to: "/keys", title: "setup.s2", body: "setup.s2b", cta: "setup.s2c" },
     { done: hasRequests, to: "/playground", title: "setup.s3", body: "setup.s3b", cta: "setup.s3c" },
     { done: visitedInt === "1", to: "/integrations", title: "setup.s4", body: "setup.s4b", cta: "setup.s4c" },
   ];

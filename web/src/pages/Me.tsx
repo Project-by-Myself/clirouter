@@ -5,6 +5,7 @@ import { Icon } from "../icons";
 import type { KeyInfo, KeyStatus } from "../types";
 import { Badge, CopyButton, Meter, type Tone } from "../ui";
 import { fmtNum, fmtUsd, toDateInput } from "../util";
+import { Brand } from "../brand";
 
 const STORE = "clr.meKey";
 const TONE: Record<KeyStatus, Tone> = { active: "ok", disabled: "neutral", expired: "warn", over_budget: "err" };
@@ -92,10 +93,7 @@ export default function MePage() {
     <div className="me-page">
       <div className="me-wrap">
         <div className="me-head">
-          <span className="brand-logo">
-            <Icon name="logo" size={15} strokeWidth={2.6} />
-          </span>
-          <strong style={{ fontSize: 16 }}>clirouter</strong>
+          <Brand size={30} />
           <span className="spacer" />
           <button className="btn ghost sm" onClick={() => setLang(lang === "vi" ? "en" : "vi")} aria-label={t("shell.lang")}>
             <Icon name="globe" size={14} />

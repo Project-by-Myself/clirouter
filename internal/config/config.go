@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Project-by-Myself/clirouter/internal/providers"
+
 	"gopkg.in/yaml.v3"
 )
 
@@ -57,6 +59,8 @@ type Config struct {
 	Alerts  Alerts           `yaml:"alerts,omitempty" json:"alerts"`
 	// PricingSync refreshes prices from a public list (LiteLLM's by default).
 	PricingSync PricingSync `yaml:"pricing_sync,omitempty" json:"pricing_sync"`
+	// EndUsers sets per-person budgets for keys that serve many people.
+	EndUsers EndUsers `yaml:"end_users,omitempty" json:"end_users"`
 }
 
 type PricingSync struct {
@@ -142,6 +146,9 @@ type ClientKey struct {
 	ExpiresAt    string  `yaml:"expires_at,omitempty" json:"expires_at,omitempty"`     // RFC3339
 	Disabled     bool    `yaml:"disabled,omitempty" json:"disabled,omitempty"`
 	CreatedAt    string  `yaml:"created_at,omitempty" json:"created_at,omitempty"`
+	// EndUsers enables per-person limits (see Config.EndUsers) for a key
+	// that serves many people: "" (off), "on" or "required".
+	EndUsers string `yaml:"end_users,omitempty" json:"end_users,omitempty"`
 }
 
 // Expiry parses ExpiresAt; the zero time means the key never expires.
@@ -151,22 +158,7 @@ func (k *ClientKey) Expiry() time.Time {
 }
 
 // AllowsModel reports whether the key may call model.
-func (k *ClientKey) AllowsModel(model string) bool {
-	if len(k.Models) == 0 {
-		return true
-	}
-	m := strings.ToLower(model)
-	for _, p := range k.Models {
-		p = strings.ToLower(strings.TrimSpace(p))
-		if p == "*" || p == m {
-			return true
-		}
-		if pre, ok := strings.CutSuffix(p, "*"); ok && strings.HasPrefix(m, pre) {
-			return true
-		}
-	}
-	return false
-}
+func (k *ClientKey) AllowsModel(model string) bool { return modelAllowed(k.Models, model) }
 
 type Timeouts struct {
 	Connect   Duration `yaml:"connect" json:"connect"`       // TCP + TLS to upstream
@@ -185,7 +177,8 @@ type Routing struct {
 }
 
 type Logging struct {
-	Level         string `yaml:"level" json:"level"`
+	Level         string `yaml:"level" json:"level"`                       // debug | info | warn | error
+	Format        string `yaml:"format,omitempty" json:"format,omitempty"` // text (default) | json
 	RetentionDays int    `yaml:"retention_days" json:"retention_days"`
 	CaptureBodies bool   `yaml:"capture_bodies" json:"capture_bodies"` // store request/response bodies of failed requests
 }
@@ -225,25 +218,9 @@ type Combo struct {
 	Targets  []string `yaml:"targets" json:"targets"`
 }
 
-// Provider types and their default endpoints.
-var DefaultBaseURL = map[string]string{
-	"anthropic":         "https://api.anthropic.com",
-	"openai":            "https://api.openai.com/v1",
-	"openai-compatible": "",
-	"gemini":            "https://generativelanguage.googleapis.com",
-	"vertex":            "https://aiplatform.googleapis.com",
-	"codex":             "https://chatgpt.com/backend-api/codex",
-	"claude-oauth":      "https://api.anthropic.com",
-	"copilot":           "https://api.githubcopilot.com",
-	"gemini-cli":        "https://cloudcode-pa.googleapis.com",
-	"azure-openai":      "",
-	"ollama":            "http://127.0.0.1:11434/v1",
-	"bedrock":           "",
-}
-
 // KeyOptional reports provider types that work without any credential
 // (local servers); such a provider gets one keyless account.
-func KeyOptional(providerType string) bool { return providerType == "ollama" }
+func KeyOptional(providerType string) bool { return providers.KeyOptional(providerType) }
 
 // Key prefixes for cloud credentials that are not plain API keys.
 const (
@@ -357,6 +334,22 @@ func (c *Config) Validate() error {
 	if c.Logging.RetentionDays <= 0 {
 		c.Logging.RetentionDays = def.Logging.RetentionDays
 	}
+	c.Logging.Level = strings.ToLower(strings.TrimSpace(c.Logging.Level))
+	switch c.Logging.Level {
+	case "":
+		c.Logging.Level = def.Logging.Level
+	case "warning":
+		c.Logging.Level = "warn"
+	case "debug", "info", "warn", "error":
+	default:
+		errs = append(errs, fmt.Errorf("logging.level %q: must be debug, info, warn or error", c.Logging.Level))
+	}
+	c.Logging.Format = strings.ToLower(strings.TrimSpace(c.Logging.Format))
+	switch c.Logging.Format {
+	case "", "text", "json":
+	default:
+		errs = append(errs, fmt.Errorf("logging.format %q: must be text or json", c.Logging.Format))
+	}
 	seen := map[string]bool{}
 	for i := range c.Providers {
 		p := &c.Providers[i]
@@ -371,7 +364,7 @@ func (c *Config) Validate() error {
 			errs = append(errs, fmt.Errorf("provider %q: duplicate id", p.ID))
 		}
 		seen[p.ID] = true
-		def, ok := DefaultBaseURL[p.Type]
+		def, ok := providers.DefaultBaseURL(p.Type), providers.Known(p.Type)
 		if !ok {
 			errs = append(errs, fmt.Errorf("provider %q: unknown type %q", p.ID, p.Type))
 		}
@@ -411,12 +404,18 @@ func (c *Config) Validate() error {
 		if !validPeriod(k.BudgetPeriod) {
 			errs = append(errs, fmt.Errorf("api key %q: budget_period must be daily, weekly, monthly or total", k.Name))
 		}
+		switch k.EndUsers {
+		case EndUsersOff, EndUsersOn, EndUsersRequired:
+		default:
+			errs = append(errs, fmt.Errorf("api key %q: end_users must be empty, \"on\" or \"required\"", k.Name))
+		}
 		if k.ExpiresAt != "" {
 			if _, err := time.Parse(time.RFC3339, k.ExpiresAt); err != nil {
 				errs = append(errs, fmt.Errorf("api key %q: expires_at must be RFC3339 (e.g. 2026-12-31T23:59:59+07:00)", k.Name))
 			}
 		}
 	}
+	errs = append(errs, c.EndUsers.validate()...)
 	if c.PublicURL != "" {
 		if u, err := url.Parse(c.PublicURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			errs = append(errs, fmt.Errorf("public_url %q: want http(s)://host[:port]", c.PublicURL))

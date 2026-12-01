@@ -10,6 +10,7 @@ import (
 	"github.com/Project-by-Myself/clirouter/internal/config"
 	"github.com/Project-by-Myself/clirouter/internal/ir"
 	"github.com/Project-by-Myself/clirouter/internal/pricing"
+	"github.com/Project-by-Myself/clirouter/internal/store"
 	"github.com/Project-by-Myself/clirouter/internal/usage"
 )
 
@@ -20,7 +21,13 @@ func (s *Server) loadUsage(kind usage.Kind, name string, since time.Time) usage.
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	t, err := s.store.UsageSince(ctx, kind == usage.Provider, name, since)
+	var t store.UsageTotals
+	var err error
+	if kind == usage.EndUser {
+		t, err = s.store.EndUserUsageSince(ctx, name, since)
+	} else {
+		t, err = s.store.UsageSince(ctx, kind == usage.Provider, name, since)
+	}
 	if err != nil {
 		s.log.Warn("load usage", "subject", name, "err", err)
 	}

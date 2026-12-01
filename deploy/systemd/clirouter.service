@@ -1,0 +1,54 @@
+# systemd unit for running clirouter as a service on a Linux server.
+#
+#   sudo useradd --system --home /var/lib/clirouter --create-home --shell /usr/sbin/nologin clirouter
+#   sudo install -m 0755 clirouter /usr/local/bin/clirouter
+#   sudo cp clirouter.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now clirouter
+#   sudo journalctl -u clirouter -f
+#
+# Config: /var/lib/clirouter/config.yaml (created on first start). To serve
+# other machines set CLIROUTER_LISTEN=0.0.0.0:8317 below; an admin password is
+# then generated into the config file.
+
+[Unit]
+Description=clirouter LLM gateway
+Documentation=https://github.com/Project-by-Myself/clirouter
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=clirouter
+Group=clirouter
+Environment=CLIROUTER_CONFIG=/var/lib/clirouter/config.yaml
+# Environment=CLIROUTER_LISTEN=0.0.0.0:8317
+# Provider keys referenced as env:NAME in the config can live here:
+# EnvironmentFile=-/etc/clirouter/env
+ExecStart=/usr/local/bin/clirouter serve
+Restart=on-failure
+RestartSec=2s
+# In-flight streams get up to 30s to finish on stop.
+TimeoutStopSec=40s
+LimitNOFILE=65536
+
+# Hardening
+StateDirectory=clirouter
+StateDirectoryMode=0700
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+ReadWritePaths=/var/lib/clirouter
+
+[Install]
+WantedBy=multi-user.target

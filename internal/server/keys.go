@@ -121,6 +121,8 @@ type keyPatch struct {
 	// ExpiresIn sets expires_at relative to now, e.g. "720h" or "30d".
 	ExpiresIn *string `json:"expires_in"`
 	Disabled  *bool   `json:"disabled"`
+	// EndUsers is "", "on" or "required" (per-person tiers).
+	EndUsers *string `json:"end_users"`
 	// Key lets the caller choose the plaintext key (create only).
 	Key *string `json:"key"`
 }
@@ -179,6 +181,9 @@ func (p *keyPatch) apply(k *config.ClientKey) error {
 	}
 	if p.Disabled != nil {
 		k.Disabled = *p.Disabled
+	}
+	if p.EndUsers != nil {
+		k.EndUsers = *p.EndUsers
 	}
 	return nil
 }

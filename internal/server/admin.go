@@ -11,7 +11,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Project-by-Myself/clirouter/internal/buildinfo"
 	"github.com/Project-by-Myself/clirouter/internal/config"
+	"github.com/Project-by-Myself/clirouter/internal/ir"
 	"github.com/Project-by-Myself/clirouter/internal/store"
 )
 
@@ -27,6 +29,8 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /admin/api/live", a(s.adminLive))
 	mux.HandleFunc("GET /admin/api/stats", a(s.adminStats))
 	mux.HandleFunc("GET /admin/api/models", a(s.adminModels))
+	mux.HandleFunc("GET /admin/api/provider-types", a(s.adminProviderTypes))
+	mux.HandleFunc("POST /admin/api/providers/discover", a(s.adminDiscoverModels))
 	mux.HandleFunc("GET /admin/api/keys/usage", a(s.adminKeysUsage))
 	mux.HandleFunc("GET /admin/api/providers/usage", a(s.adminProvidersUsage))
 	mux.HandleFunc("GET /admin/api/usage", a(s.adminUsage))
@@ -39,6 +43,10 @@ func (s *Server) adminRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /admin/api/keys/{name}", a(s.adminUpdateKey))
 	mux.HandleFunc("DELETE /admin/api/keys/{name}", a(s.adminDeleteKey))
 	mux.HandleFunc("POST /admin/api/keys/{name}/rotate", a(s.adminRotateKey))
+	mux.HandleFunc("GET /admin/api/end-users", a(s.adminEndUsers))
+	mux.HandleFunc("PUT /admin/api/end-users/{id}", a(s.adminPutEndUser))
+	mux.HandleFunc("DELETE /admin/api/end-users/{id}", a(s.adminDeleteEndUser))
+	mux.HandleFunc("POST /admin/api/playground/chat", a(s.adminPlayground))
 	if s.OAuthAdmin != nil {
 		mux.Handle("/admin/api/oauth/", a(s.OAuthAdmin.ServeHTTP))
 	}
@@ -119,6 +127,7 @@ func (s *Server) adminStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	jsonOK(w, map[string]any{
 		"version":          Version,
+		"build":            buildinfo.Info(),
 		"uptime_s":         int64(time.Since(s.started).Seconds()),
 		"listen":           listen,
 		"config_path":      s.path,
@@ -333,7 +342,7 @@ func (s *Server) adminRequests(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	before, _ := strconv.ParseInt(q.Get("before"), 10, 64)
-	recs, err := s.store.Requests(r.Context(), store.Query{Limit: limit, BeforeID: before, Provider: q.Get("provider"), Model: q.Get("model"), Errors: q.Get("errors") == "1"})
+	recs, err := s.store.Requests(r.Context(), store.Query{Limit: limit, BeforeID: before, Provider: q.Get("provider"), Model: q.Get("model"), EndUser: config.NormEndUserID(q.Get("end_user")), Errors: q.Get("errors") == "1"})
 	if err != nil {
 		jsonErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -376,15 +385,29 @@ func (s *Server) adminStats(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) adminModels(w http.ResponseWriter, r *http.Request) {
 	type m struct {
-		ID    string `json:"id"`
-		Owner string `json:"owner"`
+		ID        string   `json:"id"`
+		Owner     string   `json:"owner"`
+		Kind      string   `json:"kind"`
+		Target    string   `json:"target,omitempty"`
+		Providers []string `json:"providers,omitempty"`
 	}
 	var out []m
 	for _, n := range s.modelNames() {
-		out = append(out, m{n.id, n.owner})
+		out = append(out, m{n.id, n.owner, n.kind, n.target, n.providers})
 	}
 	if out == nil {
 		out = []m{}
 	}
 	jsonOK(w, out)
+}
+
+// PlaygroundKey is the client-key name the dashboard Playground runs as. It
+// matches no configured key, so no key limits apply and requests are logged
+// under this name.
+const PlaygroundKey = "dashboard:playground"
+
+// adminPlayground serves the dashboard Playground: an OpenAI chat completion
+// authorized by the admin session instead of a client key.
+func (s *Server) adminPlayground(w http.ResponseWriter, r *http.Request) {
+	s.h.Serve(w, r, ir.FormatChat, "", false, PlaygroundKey)
 }

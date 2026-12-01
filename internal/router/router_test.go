@@ -1,6 +1,7 @@
 package router
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -112,5 +113,29 @@ func TestTransientErrorsNeedRepeatsToBench(t *testing.T) {
 	a.Reset()
 	if b, _ := r.Pick(ts[0], "", nil); b == nil {
 		t.Fatal("reset failed")
+	}
+}
+
+func TestUnknownModelDoesNotBenchAccount(t *testing.T) {
+	a := &Account{ID: "a", Provider: &Provider{Cfg: config.Provider{ID: "p"}}, st: newState()}
+	for i := 0; i < 3; i++ {
+		a.MarkFailure("typo-model", FailModel, 0, "model not found")
+	}
+	a.MarkFailure("real-model", FailServer, 0, "502")
+	if st := a.Status(); st.CooldownUntil != nil {
+		t.Fatalf("account benched after model 404s + one 5xx: %v", st.CooldownUntil)
+	}
+}
+
+func TestModelCooldownsBounded(t *testing.T) {
+	a := &Account{ID: "a", Provider: &Provider{Cfg: config.Provider{ID: "p"}}, st: newState()}
+	for i := 0; i < 3*maxModelCooldowns; i++ {
+		a.MarkFailure(fmt.Sprintf("m-%d", i), FailModel, 0, "model not found")
+	}
+	a.st.mu.Lock()
+	n := len(a.st.modelUntil)
+	a.st.mu.Unlock()
+	if n > maxModelCooldowns {
+		t.Fatalf("modelUntil has %d entries, want <= %d", n, maxModelCooldowns)
 	}
 }

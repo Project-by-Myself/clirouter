@@ -14,43 +14,20 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Project-by-Myself/clirouter/internal/buildinfo"
+	"github.com/Project-by-Myself/clirouter/internal/providers"
+
 	"github.com/tidwall/gjson"
 
 	"github.com/Project-by-Myself/clirouter/internal/cloudauth"
-	"github.com/Project-by-Myself/clirouter/internal/config"
 	"github.com/Project-by-Myself/clirouter/internal/ir"
 	"github.com/Project-by-Myself/clirouter/internal/router"
 )
 
-var (
-	fmtAnthropic = []ir.Format{ir.FormatAnthropic}
-	fmtOpenAI    = []ir.Format{ir.FormatChat, ir.FormatResponses}
-	fmtResponses = []ir.Format{ir.FormatResponses}
-	fmtGemini    = []ir.Format{ir.FormatGemini}
-	fmtChat      = []ir.Format{ir.FormatChat}
-)
-
 // Native lists the wire formats a provider type speaks for the upstream
-// model, in preference order for translation. Only vertex depends on the
-// model: Claude models on Vertex speak Anthropic Messages, the rest Gemini.
+// model, in preference order for translation (see internal/providers).
 func Native(providerType, model string) []ir.Format {
-	switch providerType {
-	case "anthropic", "claude-oauth", "bedrock":
-		return fmtAnthropic
-	case "openai", "azure-openai":
-		return fmtOpenAI
-	case "codex":
-		return fmtResponses
-	case "vertex":
-		if IsClaudeModel(model) {
-			return fmtAnthropic
-		}
-		return fmtGemini
-	case "gemini", "gemini-cli":
-		return fmtGemini
-	default: // openai-compatible, copilot, ollama
-		return fmtChat
-	}
+	return providers.Native(providerType, IsClaudeModel(model))
 }
 
 // IsClaudeModel reports an Anthropic model id ("claude-…", or a publisher
@@ -151,7 +128,7 @@ func Build(ctx context.Context, a *router.Account, f ir.Format, model string, bo
 	} else {
 		h.Set("Accept", "application/json")
 	}
-	h.Set("User-Agent", "clirouter/0.1.0")
+	h.Set("User-Agent", "clirouter/"+buildinfo.Version)
 
 	token := a.APIKey()
 	var meta map[string]string
@@ -205,7 +182,7 @@ func Build(ctx context.Context, a *router.Account, f ir.Format, model string, bo
 		}
 		if project != "" {
 			// Regional locations are served by "<loc>-aiplatform.googleapis.com".
-			if base == config.DefaultBaseURL["vertex"] && loc != "global" {
+			if base == providers.DefaultBaseURL("vertex") && loc != "global" {
 				base = "https://" + loc + "-aiplatform.googleapis.com"
 			}
 			base += "/v1/projects/" + url.PathEscape(project) + "/locations/" + url.PathEscape(loc)

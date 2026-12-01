@@ -1,4 +1,4 @@
-import type { AccountStatus, ClientKey, Config, KeyPatch, KeyUsage, KeyView, ModelInfo, OAuthAccount, OAuthFlowStatus, OAuthStart, PricingInfo, Provider, ProviderUsage, RecordT, Stats, Status, UsageReport } from "./types";
+import type { AccountStatus, ClientKey, Config, EndUserEntry, EndUsersReport, KeyPatch, KeyUsage, KeyView, ModelInfo, OAuthAccount, OAuthFlowStatus, OAuthStart, PricingInfo, Provider, ProviderPreset, ProviderSpec, ProviderUsage, RecordT, Stats, Status, UsageReport } from "./types";
 
 function normProvider(p: Provider): Provider {
   return {
@@ -45,6 +45,7 @@ export function normalizeConfig(c: Config): Config {
     pricing: c.pricing || {},
     alerts: c.alerts || {},
     pricing_sync: c.pricing_sync || {},
+    end_users: { ...(c.end_users || {}), tiers: c.end_users?.tiers || [], users: c.end_users?.users || [] },
   };
 }
 
@@ -95,6 +96,12 @@ export class ApiError extends Error {
     super(message);
     this.status = status;
   }
+}
+
+/** Headers that authorize an admin request (the dashboard password, if any). */
+export function adminHeaders(): Record<string, string> {
+  const pw = getPassword();
+  return pw ? { Authorization: `Bearer ${pw}` } : {};
 }
 
 async function req<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
@@ -160,6 +167,10 @@ export const api = {
   createKey: (p: KeyPatch) => req<KeyView>("POST", "/admin/api/keys", p),
   updateKey: (name: string, p: KeyPatch) => req<KeyView>("PATCH", `/admin/api/keys/${enc(name)}`, p),
   rotateKey: (name: string) => req<KeyView>("POST", `/admin/api/keys/${enc(name)}/rotate`),
+  endUsers: (range: string, s?: AbortSignal) =>
+    req<EndUsersReport>("GET", `/admin/api/end-users?range=${enc(range)}`, undefined, s).then((x) => ({ ...x, tiers: x.tiers || [], users: x.users || [] })),
+  putEndUser: (id: string, p: { tier?: string; blocked?: boolean; note?: string }) => req<EndUserEntry>("PUT", `/admin/api/end-users/${enc(id)}`, p),
+  deleteEndUser: (id: string) => req<{ ok: boolean }>("DELETE", `/admin/api/end-users/${enc(id)}`),
   deleteKey: (name: string) => req<{ ok: boolean }>("DELETE", `/admin/api/keys/${enc(name)}`),
   testAlert: () => req<{ ok: boolean }>("POST", "/admin/api/alerts/test"),
   syncPricing: () => req<{ source: string; updated_at: string; count: number }>("POST", "/admin/api/pricing/sync"),
@@ -172,6 +183,9 @@ export const api = {
   },
   pricing: (s?: AbortSignal) => req<PricingInfo>("GET", "/admin/api/pricing", undefined, s).then((x) => ({ builtin: x.builtin || {}, overrides: x.overrides || {}, synced: x.synced })),
   models: (s?: AbortSignal) => req<ModelInfo[]>("GET", "/admin/api/models", undefined, s),
+  providerTypes: (s?: AbortSignal) =>
+    req<{ types: ProviderSpec[] | null; presets: ProviderPreset[] | null }>("GET", "/admin/api/provider-types", undefined, s).then((x) => ({ types: x.types || [], presets: x.presets || [] })),
+  discoverModels: (p: Provider, s?: AbortSignal) => req<{ models: string[] | null }>("POST", "/admin/api/providers/discover", p, s).then((x) => x.models || []),
   oauthStart: (b: { type: string; account_id?: string; project_id?: string }) => req<OAuthStart>("POST", "/admin/api/oauth/start", b),
   oauthComplete: (flow_id: string, code: string) => req<OAuthAccount>("POST", "/admin/api/oauth/complete", { flow_id, code }),
   oauthStatus: (flow_id: string, s?: AbortSignal) => req<OAuthFlowStatus>("GET", `/admin/api/oauth/status?flow_id=${enc(flow_id)}`, undefined, s),
