@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import type { Key } from "../dict";
 import { usePoll } from "../hooks";
@@ -6,10 +6,11 @@ import { ChipsInput, fromRows, KVEditor, rowsError, toRows, type KVRows } from "
 import { useT, type TFn } from "../i18n";
 import { Icon } from "../icons";
 import { useConfig } from "../store";
-import { BUDGET_PERIODS, bedrockRegion, HINT_TYPES, KEYLESS_TYPES, OAUTH_TYPE_MAP, OAUTH_TYPES, PROVIDER_TYPES, REGION_TYPES, type BudgetPeriod, type Config, type Provider, type ProviderUsage } from "../types";
+import { BUDGET_PERIODS, bedrockRegion, HINT_TYPES, KEYLESS_TYPES, OAUTH_TYPE_MAP, OAUTH_TYPES, PROVIDER_TYPES, REGION_TYPES, type BudgetPeriod, type Config, type Provider, type ProviderPreset, type ProviderSpec, type ProviderUsage } from "../types";
 import { OAUTH_LABEL, OAuthFlow, useSubscriptionConsent } from "../oauth";
 import { Badge, Drawer, Empty, ErrorNote, Field, Meter, Switch, useConfirm, useToast } from "../ui";
 import { clone, fmtDuration, fmtUsd, isMasked, maskHint, parseDuration } from "../util";
+import { ProviderLogo } from "../brand";
 
 interface Form {
   origId: string | null;
@@ -197,20 +198,6 @@ export default function Providers() {
   );
 }
 
-const TYPE_COLOR: Record<string, string> = {
-  anthropic: "#c96442",
-  "claude-oauth": "#b4532f",
-  openai: "#10a37f",
-  codex: "#0f766e",
-  "openai-compatible": "#5046e5",
-  gemini: "#2f6fe4",
-  "gemini-cli": "#1a5fd0",
-  vertex: "#188038",
-  copilot: "#6e40c9",
-  "azure-openai": "#0a6ac2",
-  bedrock: "#b45309",
-  ollama: "#3f3f46",
-};
 
 const KEY_PLACEHOLDER: Record<string, string> = {
   bedrock: "env:AWS_BEARER_TOKEN_BEDROCK\naws:env\naws:AKIA…:secret",
@@ -220,12 +207,7 @@ const KEY_PLACEHOLDER: Record<string, string> = {
 };
 
 function ProviderAvatar({ p }: { p: Provider }) {
-  const letters = p.id.replace(/[^a-z0-9]/gi, "").slice(0, 2) || "?";
-  return (
-    <span className="prov-avatar" style={{ background: TYPE_COLOR[p.type] || "#64748b" }} aria-hidden="true">
-      {letters}
-    </span>
-  );
+  return <ProviderLogo type={p.type} id={p.id} baseURL={p.base_url} size={40} />;
 }
 
 function ProviderCard({ p, usage, onEdit, onToggle, onDelete }: { p: Provider; usage?: ProviderUsage; onEdit: () => void; onToggle: () => void; onDelete: () => void }) {
@@ -341,6 +323,19 @@ function ProviderCard({ p, usage, onEdit, onToggle, onDelete }: { p: Provider; u
   );
 }
 
+/** Splits presets into their groups, keeping server order; ungrouped
+ * presets (older servers) come back under "". */
+function presetGroups(presets: ProviderPreset[]): [string, ProviderPreset[]][] {
+  const out: [string, ProviderPreset[]][] = [];
+  for (const p of presets) {
+    const g = p.group || "";
+    const last = out[out.length - 1];
+    if (last && last[0] === g) last[1].push(p);
+    else out.push([g, [p]]);
+  }
+  return out;
+}
+
 function ProviderDrawer({ form, setForm, config, save, onClose }: { form: Form; setForm: (f: Form) => void; config: Config; save: ReturnType<typeof useConfig>["save"]; onClose: () => void }) {
   const t = useT();
   const [submitted, setSubmitted] = useState(false);
@@ -357,6 +352,54 @@ function ProviderDrawer({ form, setForm, config, save, onClose }: { form: Form; 
   const [login, setLogin] = useState(false);
   const consent = useSubscriptionConsent();
   const toast = useToast();
+  const [catalog, setCatalog] = useState<{ types: ProviderSpec[]; presets: ProviderPreset[] }>();
+  useEffect(() => {
+    const ac = new AbortController();
+    api.providerTypes(ac.signal).then(setCatalog, () => undefined); // older servers: fall back to built-in lists
+    return () => ac.abort();
+  }, []);
+  const spec = catalog?.types.find((x) => x.type === form.type);
+  const typeOptions = catalog?.types.length ? catalog.types.map((x) => ({ value: x.type, label: `${x.label} · ${x.type}`, oauth: !!x.oauth })) : Object.keys(PROVIDER_TYPES).map((x) => ({ value: x, label: x, oauth: OAUTH_TYPES.has(x) }));
+  const [presetId, setPresetId] = useState("");
+  const [pickOpen, setPickOpen] = useState(true);
+  const preset = catalog?.presets.find((x) => x.id === presetId);
+  const applyPreset = (id: string) => {
+    setPresetId(id);
+    const pr = catalog?.presets.find((x) => x.id === id);
+    if (!pr) return;
+    let pid = form.id.trim();
+    if (!pid || catalog?.presets.some((x) => x.id === pid)) {
+      pid = pr.id;
+      for (let i = 2; config.providers.some((p) => p.id === pid); i++) pid = `${pr.id}-${i}`;
+    }
+    setForm({ ...form, id: pid, type: pr.type, base_url: pr.base_url, models: pr.models?.length && !form.models.length ? [...pr.models] : form.models });
+    setFound(null);
+  };
+
+  const [found, setFound] = useState<string[] | null>(null);
+  const [discErr, setDiscErr] = useState<string>();
+  const [discBusy, setDiscBusy] = useState(false);
+  const [filter, setFilter] = useState("");
+  const canDiscover = spec ? spec.list_models !== "" : false;
+  const shown = useMemo(() => {
+    const q = filter.trim().toLowerCase();
+    return (found || []).filter((m) => !q || m.toLowerCase().includes(q));
+  }, [found, filter]);
+  const discover = async () => {
+    setDiscBusy(true);
+    setDiscErr(undefined);
+    try {
+      const base = form.origId ? config.providers.find((p) => p.id === form.origId) || null : null;
+      setFound(await api.discoverModels(fromForm(form, base)));
+      setFilter("");
+    } catch (e) {
+      setFound(null);
+      setDiscErr((e as Error).message);
+    } finally {
+      setDiscBusy(false);
+    }
+  };
+  const toggleModel = (m: string) => set("models", form.models.includes(m) ? form.models.filter((x) => x !== m) : [...form.models, m]);
 
   const submit = async (f: Form = form, close = true) => {
     setSubmitted(true);
@@ -414,6 +457,62 @@ function ProviderDrawer({ form, setForm, config, save, onClose }: { form: Form; 
         }}
       >
         {serverErr && <ErrorNote error={serverErr} />}
+        {!form.origId && catalog && catalog.presets.length > 0 && (
+          <fieldset className="preset-picker">
+            <legend>{t("prov.preset")}</legend>
+            {preset && !pickOpen ? (
+              <div className="preset-chosen">
+                <ProviderLogo type={preset.type} id={preset.id} baseURL={preset.base_url} size={38} />
+                <div className="grow">
+                  <strong>{preset.label}</strong>
+                  <div className="faint small mono ellipsis">{preset.base_url}</div>
+                </div>
+                {preset.key_url && (
+                  <a className="btn sm" href={preset.key_url} target="_blank" rel="noopener noreferrer">
+                    <Icon name="key" size={13} /> {t("prov.getKey")}
+                  </a>
+                )}
+                <button type="button" className="btn sm ghost" onClick={() => setPickOpen(true)}>
+                  {t("prov.presetChange")}
+                </button>
+              </div>
+            ) : !pickOpen ? (
+              <button type="button" className="btn sm" onClick={() => setPickOpen(true)}>
+                <Icon name="providers" size={13} /> {t("prov.presetOpen")}
+              </button>
+            ) : (
+              <>
+                <p className="faint small">{t("prov.presetHint")}</p>
+                {presetGroups(catalog.presets).map(([g, list]) => (
+                  <div key={g || "all"} className="preset-group">
+                    {g && <div className="preset-group-title">{t(`prov.group.${g}` as Parameters<TFn>[0])}</div>}
+                    <div className="preset-grid">
+                      {list.map((x) => (
+                        <button
+                          type="button"
+                          key={x.id}
+                          className={`preset-tile ${x.id === presetId ? "on" : ""}`}
+                          title={x.label}
+                          aria-pressed={x.id === presetId}
+                          onClick={() => {
+                            applyPreset(x.id);
+                            setPickOpen(false);
+                          }}
+                        >
+                          <ProviderLogo type={x.type} id={x.id} baseURL={x.base_url} size={28} />
+                          <span className="ellipsis">{x.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+                <button type="button" className="btn sm ghost" onClick={() => setPickOpen(false)}>
+                  {t("prov.presetManual")}
+                </button>
+              </>
+            )}
+          </fieldset>
+        )}
         <div className="grid-2">
           <Field label="ID" hint={t("prov.idHint")} error={show("id")}>
             {(id, d) => <input id={id} aria-describedby={d} aria-invalid={!!show("id")} className="input mono" value={form.id} onChange={(e) => set("id", e.target.value)} placeholder="anthropic-main" autoComplete="off" />}
@@ -421,10 +520,16 @@ function ProviderDrawer({ form, setForm, config, save, onClose }: { form: Form; 
           <Field label={t("prov.type")} error={show("type")}>
             {(id) => (
               <select id={id} className="input" value={form.type} onChange={(e) => set("type", e.target.value)}>
-                {Object.keys(PROVIDER_TYPES).map((x) => (
-                  <option key={x} value={x}>
-                    {x}
-                  </option>
+                {[false, true].map((sub) => (
+                  <optgroup key={String(sub)} label={t(sub ? "prov.typesSub" : "prov.typesKey")}>
+                    {typeOptions
+                      .filter((x) => x.oauth === sub)
+                      .map((x) => (
+                        <option key={x.value} value={x.value}>
+                          {x.label}
+                        </option>
+                      ))}
+                  </optgroup>
                 ))}
               </select>
             )}
@@ -506,6 +611,39 @@ function ProviderDrawer({ form, setForm, config, save, onClose }: { form: Form; 
         <Field label={t("prov.models")} hint={t("prov.modelsHint")}>
           {(id, d) => <ChipsInput id={id} describedBy={d} values={form.models} onChange={(v) => set("models", v)} placeholder="claude-sonnet-4-5, gpt-5…" />}
         </Field>
+        {canDiscover && (
+          <div className="field">
+            <div>
+              <button type="button" className="btn sm" onClick={discover} disabled={discBusy}>
+                <Icon name="refresh" size={13} /> {discBusy ? t("prov.discovering") : t("prov.discover")}
+              </button>
+            </div>
+            {discErr && <ErrorNote error={discErr} />}
+            {found && (
+              <>
+                <span className="hint">{found.length ? t("prov.discoverFound", { n: found.length }) : t("prov.discoverNone")}</span>
+                {found.length > 12 && <input className="input" value={filter} placeholder={t("prov.discoverFilter")} aria-label={t("prov.discoverFilter")} onChange={(e) => setFilter(e.target.value)} />}
+                <div className="row" style={{ flexWrap: "wrap", gap: 6, maxHeight: 240, overflowY: "auto" }}>
+                  {shown.map((m) => {
+                    const on = form.models.includes(m);
+                    return (
+                      <button type="button" key={m} className={`btn sm${on ? " primary" : ""}`} aria-pressed={on} onClick={() => toggleModel(m)}>
+                        <span className="mono">{m}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {shown.some((m) => !form.models.includes(m)) && (
+                  <div>
+                    <button type="button" className="btn sm ghost" onClick={() => set("models", [...form.models, ...shown.filter((m) => !form.models.includes(m))])}>
+                      <Icon name="plus" size={13} /> {t("prov.discoverAddAll", { n: shown.filter((m) => !form.models.includes(m)).length })}
+                    </button>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
         <div className="field">
           <span className="field-label">{t("prov.modelMap")}</span>
           <span className="hint">{t("prov.modelMapHint")}</span>

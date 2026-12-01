@@ -178,7 +178,11 @@ func runServe(args []string) {
 		// Drain deadline passed (long streams): cut the remaining connections
 		// so handlers observe cancellation and record their requests.
 		_ = hs.Close()
-		time.Sleep(200 * time.Millisecond)
+	}
+	// Handlers observe the closed connections and still record their
+	// requests; wait for them before the store's writer stops.
+	for deadline := time.Now().Add(5 * time.Second); srv.Inflight() > 0 && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
 	}
 	acancel()
 	_ = st.Close()

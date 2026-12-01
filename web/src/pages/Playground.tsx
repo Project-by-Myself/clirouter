@@ -3,9 +3,11 @@ import { Link } from "react-router-dom";
 import { useStored } from "../hooks";
 import { useT } from "../i18n";
 import { Icon } from "../icons";
-import { useConfig, useStatus } from "../store";
+import { useConfig } from "../store";
+import { adminHeaders } from "../api";
 import { Badge, CopyButton, Empty, ErrorNote } from "../ui";
 import { fmtMs } from "../util";
+import { ModelSelect } from "../modelselect";
 
 interface Run {
   start: number;
@@ -19,10 +21,12 @@ interface Run {
 
 export default function Playground() {
   const t = useT();
-  const { status } = useStatus();
   const { config, models } = useConfig();
   const [model, setModel] = useStored<string>("clr.pgModel", "");
   const [key, setKey] = useStored<string>("clr.pgKey", "");
+  const [mode, setMode] = useStored<"admin" | "key">("clr.pgMode", "admin");
+  const useKey = mode === "key";
+  const setUseKey = (v: boolean) => setMode(v ? "key" : "admin");
   const [system, setSystem] = useState("");
   const [prompt, setPrompt] = useState("");
   const [out, setOut] = useState("");
@@ -34,7 +38,6 @@ export default function Playground() {
   const ctrl = useRef<AbortController | null>(null);
   const outRef = useRef<HTMLDivElement>(null);
 
-  const authRequired = status?.auth_required ?? (config ? config.api_keys.length > 0 : false);
 
   useEffect(() => {
     if (models.length && !models.some((m) => m.id === model)) setModel(models[0].id);
@@ -66,12 +69,14 @@ export default function Playground() {
     setStreaming(true);
     setNow(performance.now());
     const messages = [...(system.trim() ? [{ role: "system", content: system }] : []), { role: "user", content: prompt }];
-    const headers: Record<string, string> = { "Content-Type": "application/json", Accept: "text/event-stream" };
-    if (key.trim()) headers.Authorization = `Bearer ${key.trim()}`;
+    // Without a client key the admin session authorizes the call (no key
+    // limits); with one, it goes through /v1 exactly like an app would.
+    const asKey = useKey && key.trim();
+    const headers: Record<string, string> = { "Content-Type": "application/json", Accept: "text/event-stream", ...(asKey ? { Authorization: `Bearer ${asKey}` } : adminHeaders()) };
     let text = "";
     let think = "";
     try {
-      const res = await fetch("/v1/chat/completions", {
+      const res = await fetch(asKey ? "/v1/chat/completions" : "/admin/api/playground/chat", {
         method: "POST",
         headers,
         signal: c.signal,
@@ -194,19 +199,23 @@ export default function Playground() {
           <div className="grid-2">
             <div className="field">
               <label htmlFor="pg-model">{t("int.model")}</label>
-              <select id="pg-model" className="input mono" value={model} onChange={(e) => setModel(e.target.value)}>
-                {models.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.id} ({m.owner})
-                  </option>
-                ))}
-              </select>
+              <ModelSelect id="pg-model" value={model} onChange={setModel} models={models} />
             </div>
             <div className="field">
-              <label htmlFor="pg-key">{t("pg.key")}</label>
-              <input id="pg-key" className="input mono" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder={authRequired ? "sk-clr-…" : t("pg.keyOptional")} aria-describedby="pg-key-h" />
+              <span className="pg-key-label">{t("pg.sendAs")}</span>
+              <div className="seg" role="radiogroup" aria-label={t("pg.sendAs")}>
+                <button type="button" role="radio" aria-checked={!useKey} className={!useKey ? "on" : ""} onClick={() => setUseKey(false)}>
+                  {t("pg.asAdmin")}
+                </button>
+                <button type="button" role="radio" aria-checked={useKey} className={useKey ? "on" : ""} onClick={() => setUseKey(true)}>
+                  {t("pg.asKey")}
+                </button>
+              </div>
+              {useKey ? (
+                <input id="pg-key" className="input mono" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder="sk-clr-…" aria-label={t("pg.key")} aria-describedby="pg-key-h" />
+              ) : null}
               <span className="hint" id="pg-key-h">
-                {authRequired ? t("pg.keyHint") : t("pg.noAuth")}
+                {useKey ? t("pg.asKeyHint") : t("pg.asAdminHint")}
               </span>
             </div>
           </div>
@@ -237,7 +246,7 @@ export default function Playground() {
                 <Icon name="stop" size={13} /> {t("pg.stop")}
               </button>
             ) : (
-              <button className="btn primary" onClick={send} disabled={!prompt.trim() || !model || (authRequired && !key.trim())}>
+              <button className="btn primary" onClick={send} disabled={!prompt.trim() || !model || (useKey && !key.trim())}>
                 <Icon name="send" size={13} /> {t("pg.send")}
               </button>
             )}

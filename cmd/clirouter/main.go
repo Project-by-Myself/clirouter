@@ -4,6 +4,7 @@
 //	clirouter claude [flags] [-- claude args]           run Claude Code through clirouter
 //	clirouter codex  [flags] [-- codex args]            run Codex CLI through clirouter
 //	clirouter env    [flags]                            print shell exports for Claude Code
+//	clirouter healthcheck                               probe /healthz (container HEALTHCHECK)
 //	clirouter version                                   print the version
 package main
 
@@ -25,6 +26,7 @@ Usage:
                                                       Run Codex CLI through clirouter
   clirouter env     [--model M] [--url U] [--key K] [--shell sh|fish|powershell]
                                                       Print environment exports for Claude Code
+  clirouter healthcheck [--url U]                     Exit 0 if the gateway answers /healthz (for containers)
   clirouter version                                   Print version information
   clirouter help                                      Show this help
 
@@ -59,6 +61,8 @@ func main() {
 		fmt.Println(buildinfo.String())
 	case "claude", "codex", "env":
 		os.Exit(runLaunch(cmd, args))
+	case "healthcheck":
+		os.Exit(runHealthcheck(args))
 	case "help":
 		fmt.Print(usage)
 	default:

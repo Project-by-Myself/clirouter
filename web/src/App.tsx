@@ -8,6 +8,9 @@ import { Icon, type IconName } from "./icons";
 import { ConfigProvider, StatusProvider, useConfig, useStatus } from "./store";
 import { ConfirmProvider, CopyButton, ErrorBoundary, ToastProvider } from "./ui";
 import { endpointURL, fmtUptime } from "./util";
+import { pageHelp } from "./guide";
+import { HelpDrawer } from "./help";
+import { Brand, BrandMark } from "./brand";
 import Overview from "./pages/Overview";
 
 const Providers = lazy(() => import("./pages/Providers"));
@@ -18,7 +21,9 @@ const Integrations = lazy(() => import("./pages/Integrations"));
 const Settings = lazy(() => import("./pages/Settings"));
 const Playground = lazy(() => import("./pages/Playground"));
 const Keys = lazy(() => import("./pages/Keys"));
+const EndUsers = lazy(() => import("./pages/EndUsers"));
 const MePage = lazy(() => import("./pages/Me"));
+const Guide = lazy(() => import("./pages/Guide"));
 
 // Order defines the 1–9 keyboard shortcuts; groups are visual only.
 const NAV: { to: string; key: Key; icon: IconName; group: Key }[] = [
@@ -29,8 +34,10 @@ const NAV: { to: string; key: Key; icon: IconName; group: Key }[] = [
   { to: "/combos", key: "nav.combos", icon: "combos", group: "navg.routing" },
   { to: "/integrations", key: "nav.integrations", icon: "integrations", group: "navg.connect" },
   { to: "/keys", key: "nav.keys", icon: "key", group: "navg.connect" },
+  { to: "/end-users", key: "nav.endUsers", icon: "accounts", group: "navg.connect" },
   { to: "/playground", key: "nav.playground", icon: "playground", group: "navg.connect" },
   { to: "/settings", key: "nav.settings", icon: "settings", group: "navg.system" },
+  { to: "/guide", key: "nav.guide", icon: "book", group: "navg.system" },
 ];
 
 type Theme = "system" | "light" | "dark";
@@ -93,11 +100,17 @@ function Shell() {
   const { t, lang, setLang } = useI18n();
   const [theme, cycleTheme] = useTheme();
   const [menu, setMenu] = useState(false);
+  const [help, setHelp] = useState(false);
   const loc = useLocation();
   const nav = useNavigate();
   const cur = NAV.find((n) => (n.to === "/" ? loc.pathname === "/" : loc.pathname.startsWith(n.to)));
 
-  useEffect(() => setMenu(false), [loc.pathname]);
+  useEffect(() => {
+    setMenu(false);
+    setHelp(false);
+  }, [loc.pathname]);
+  const onGuide = loc.pathname.startsWith("/guide");
+  const curHelp = pageHelp(lang, loc.pathname);
   useEffect(() => {
     document.title = cur ? `${t(cur.key)} · clirouter` : "clirouter";
   }, [cur, t]);
@@ -105,7 +118,10 @@ function Shell() {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || isTyping(e) || document.querySelector(".drawer, .dialog")) return;
       const n = parseInt(e.key, 10);
-      if (n >= 1 && n <= NAV.length) {
+      if (e.key === "?" && !onGuide) {
+        e.preventDefault();
+        setHelp(true);
+      } else if (n >= 1 && n <= Math.min(9, NAV.length)) {
         e.preventDefault();
         nav(NAV[n - 1].to);
       } else if (e.key === "t") cycleTheme();
@@ -123,10 +139,7 @@ function Shell() {
       {menu && <div className="backdrop" onClick={() => setMenu(false)} />}
       <aside className={`sidebar ${menu ? "open" : ""}`} aria-label={t("a11y.nav")}>
         <div className="brand">
-          <span className="brand-logo">
-            <Icon name="logo" size={15} strokeWidth={2.6} />
-          </span>
-          clirouter
+          <Brand size={30} />
         </div>
         <nav className="nav">
           {NAV.map((n, i) => (
@@ -135,7 +148,7 @@ function Shell() {
               <NavLink to={n.to} end={n.to === "/"}>
                 <Icon name={n.icon} />
                 <span>{t(n.key)}</span>
-                <kbd className="hide-sm">{i + 1}</kbd>
+                {i < 9 && <kbd className="hide-sm">{i + 1}</kbd>}
               </NavLink>
             </Fragment>
           ))}
@@ -159,6 +172,12 @@ function Shell() {
           </span>
           <span className="spacer" />
           <StatusPill />
+          {!onGuide && (
+            <button className="btn ghost sm" onClick={() => setHelp(true)} aria-label={t("guide.helpBtn")} title={`${t("guide.helpBtn")} (?)`}>
+              <Icon name="help" size={15} />
+              <span className="hide-sm">{t("guide.helpBtn")}</span>
+            </button>
+          )}
           <button className="btn ghost sm" onClick={() => setLang(lang === "vi" ? "en" : "vi")} aria-label={t("shell.lang")} title={t("shell.lang")}>
             <Icon name="globe" size={14} />
             {lang === "vi" ? "VI" : "EN"}
@@ -178,14 +197,17 @@ function Shell() {
                 <Route path="/requests" element={<Requests />} />
                 <Route path="/integrations" element={<Integrations />} />
                 <Route path="/keys" element={<Keys />} />
+                <Route path="/end-users" element={<EndUsers />} />
                 <Route path="/settings" element={<Settings />} />
                 <Route path="/playground" element={<Playground />} />
+                <Route path="/guide" element={<Guide />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>
             </Suspense>
           </ErrorBoundary>
         </main>
       </div>
+      <HelpDrawer help={curHelp} open={help} onClose={() => setHelp(false)} />
     </div>
   );
 }
@@ -261,12 +283,12 @@ function PasswordScreen({ onDone }: { onDone: () => void }) {
   return (
     <div className="full-center">
       <form className="card auth-card stack" onSubmit={submit}>
-        <div className="row">
-          <span className="brand-logo">
-            <Icon name="lock" size={14} />
-          </span>
-          <h1>{t("auth.title")}</h1>
+        <div className="auth-brand">
+          <BrandMark size={44} />
         </div>
+        <h1 className="row" style={{ gap: 8 }}>
+          <Icon name="lock" size={17} /> {t("auth.title")}
+        </h1>
         <p className="muted">{t("auth.body")}</p>
         {hadPw && (
           <div className="alert err" role="alert">

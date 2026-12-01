@@ -99,7 +99,11 @@ func (a *Account) MarkFailure(model string, kind FailureKind, retryAfter time.Du
 	now := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.fails++
+	// An unknown model says nothing about the account's health, so it must
+	// not count towards benching it (three typos + one 5xx would otherwise).
+	if kind != FailModel {
+		s.fails++
+	}
 	s.failures++
 	s.lastErr = redact.String(msg)
 	s.lastErrAt = now
@@ -139,6 +143,19 @@ func (a *Account) MarkFailure(model string, kind FailureKind, retryAfter time.Du
 		return
 	}
 	if modelScoped {
+		// Model names come from clients: drop expired entries and bound
+		// the maps so arbitrary names cannot grow them without limit.
+		if _, known := s.modelUntil[model]; !known && len(s.modelUntil) >= maxModelCooldowns/2 {
+			for m, until := range s.modelUntil {
+				if !until.After(now) {
+					delete(s.modelUntil, m)
+					delete(s.modelGone, m)
+				}
+			}
+			if len(s.modelUntil) >= maxModelCooldowns {
+				return
+			}
+		}
 		s.modelUntil[model] = now.Add(d)
 		if kind == FailModel {
 			s.modelGone[model] = s.lastErr
@@ -149,6 +166,9 @@ func (a *Account) MarkFailure(model string, kind FailureKind, retryAfter time.Du
 		s.until = now.Add(d)
 	}
 }
+
+// maxModelCooldowns bounds the per-account model cooldown map.
+const maxModelCooldowns = 512
 
 func ladder(n int, base, cap time.Duration) time.Duration {
 	d := base

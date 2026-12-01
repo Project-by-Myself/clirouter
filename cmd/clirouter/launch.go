@@ -107,6 +107,10 @@ func urlFromConfig(path string) string {
 	if cfg, err := config.Load(path); err == nil && cfg.Listen != "" {
 		listen = cfg.Listen
 	}
+	return urlFromListen(listen)
+}
+
+func urlFromListen(listen string) string {
 	host, port, err := net.SplitHostPort(listen)
 	if err != nil {
 		return "http://127.0.0.1:8317"
@@ -130,6 +134,37 @@ func checkGateway(url string) {
 		err = fmt.Errorf("status %s", resp.Status)
 	}
 	fmt.Fprintf(os.Stderr, "clirouter: warning: gateway at %s is not reachable (%v); start it with `clirouter serve` or pass --url\n", url, err)
+}
+
+// runHealthcheck probes /healthz and exits non-zero when it does not answer
+// 200. Distroless images have no curl, so the binary checks itself.
+func runHealthcheck(argv []string) int {
+	fs := flag.NewFlagSet("healthcheck", flag.ContinueOnError)
+	cfgPath := fs.String("config", defaultConfigPath(), "config used to find the gateway address")
+	url := fs.String("url", os.Getenv("CLIROUTER_URL"), "gateway URL (env CLIROUTER_URL)")
+	if fs.Parse(argv) != nil {
+		return 2
+	}
+	u := *url
+	if u == "" {
+		if l := os.Getenv("CLIROUTER_LISTEN"); l != "" {
+			u = urlFromListen(l)
+		} else {
+			u = urlFromConfig(*cfgPath)
+		}
+	}
+	c := &http.Client{Timeout: 3 * time.Second}
+	resp, err := c.Get(strings.TrimRight(u, "/") + "/healthz")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "unhealthy:", err)
+		return 1
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		fmt.Fprintln(os.Stderr, "unhealthy:", resp.Status)
+		return 1
+	}
+	return 0
 }
 
 // execTool runs name with extra environment, forwarding stdio and the exit

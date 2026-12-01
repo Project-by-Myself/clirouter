@@ -37,6 +37,8 @@ export interface ClientKey {
   expires_at?: string;
   disabled?: boolean;
   created_at?: string;
+  /** "" (off), "on" or "required": per-person tiers for a service key. */
+  end_users?: "" | "on" | "required";
 }
 
 /** Fields accepted by POST/PATCH /admin/api/keys. */
@@ -119,6 +121,63 @@ export interface Config {
   pricing?: Record<string, Price>;
   alerts: Alerts;
   pricing_sync: { auto?: boolean; url?: string };
+  end_users: EndUsersCfg;
+}
+
+export interface Tier {
+  name: string;
+  budget_usd?: number;
+  budget_tokens?: number;
+  budget_period?: BudgetPeriod;
+  rpm?: number;
+  tpm?: number;
+  models?: string[];
+}
+
+export interface EndUserEntry {
+  id: string;
+  tier?: string;
+  blocked?: boolean;
+  note?: string;
+}
+
+export interface EndUsersCfg {
+  default_tier?: string;
+  require_known?: boolean;
+  forward_ids?: boolean;
+  tiers: Tier[];
+  users: EndUserEntry[];
+}
+
+/** One person in GET /admin/api/end-users. */
+export interface EndUserView {
+  id: string;
+  listed: boolean;
+  tier?: string;
+  applied?: string;
+  blocked?: boolean;
+  note?: string;
+  status: "active" | "blocked" | "over_budget" | "unregistered";
+  period: string;
+  period_end?: string;
+  used_usd: number;
+  used_tokens: number;
+  budget_usd?: number;
+  budget_tokens?: number;
+  rpm?: number;
+  requests: number;
+  errors: number;
+  cost_usd: number;
+  last_day?: string;
+}
+
+export interface EndUsersReport {
+  default_tier: string;
+  require_known: boolean;
+  forward_ids: boolean;
+  tiers: Tier[];
+  users: EndUserView[];
+  range_days: number;
 }
 
 export interface Alerts {
@@ -205,8 +264,42 @@ export interface Stats {
 export interface ModelInfo {
   id: string;
   owner: string;
+  /** combo | alias | model | pinned ("provider/model", listed only when several providers serve a model). Absent on older servers. */
+  kind?: "combo" | "alias" | "model" | "pinned";
+  /** alias: the name it points to */
+  target?: string;
+  /** model: every provider serving it, in routing order */
+  providers?: string[];
 }
 
+/** A provider type from GET /admin/api/provider-types. */
+export interface ProviderSpec {
+  type: string;
+  label: string;
+  default_base_url: string;
+  family: string;
+  key_optional: boolean;
+  oauth: boolean;
+  region: boolean;
+  list_models: string;
+  base_url_hint: string;
+  models_required: boolean;
+}
+
+/** A known vendor reachable through an existing type. */
+export interface ProviderPreset {
+  id: string;
+  label: string;
+  type: string;
+  base_url: string;
+  models?: string[];
+  key_url?: string;
+  local?: boolean;
+  /** major | subscription | other | local (older servers: absent). */
+  group?: string;
+}
+
+/** Fallback when the server predates /admin/api/provider-types. */
 export const PROVIDER_TYPES: Record<string, string> = {
   anthropic: "https://api.anthropic.com",
   openai: "https://api.openai.com/v1",

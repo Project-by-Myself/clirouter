@@ -3,7 +3,7 @@ import { api, ApiError } from "../api";
 import { useNow, usePoll } from "../hooks";
 import { useT } from "../i18n";
 import { Icon } from "../icons";
-import { attachAccount, OAUTH_LABEL, OAuthFlow, useSubscriptionConsent } from "../oauth";
+import { attachAccount, NEW_PROVIDER, OAUTH_LABEL, OAuthFlow, useSubscriptionConsent } from "../oauth";
 import { useConfig } from "../store";
 import { OAUTH_PROVIDER_TYPE, type OAuthAccount } from "../types";
 import { Badge, ErrorNote, useConfirm, useToast } from "../ui";
@@ -82,6 +82,7 @@ export default function OAuthAccounts() {
                   → {p.id}
                 </option>
               ))}
+              {candidates.length > 0 && <option value={NEW_PROVIDER}>{t("oauth.newProvider", { t: ptype })}</option>}
             </select>
             <button className="btn primary sm" onClick={async () => (await consent(type)) && setLogin(true)}>
               <Icon name="lock" size={13} /> {t("oauth.login")}

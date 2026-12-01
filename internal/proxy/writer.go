@@ -21,6 +21,7 @@ type clientWriter struct {
 	headerSent  bool
 	contentSent bool
 	broken      bool
+	stopped     bool // set under mu by stop(); nothing may write afterwards
 	status      int
 	lastWrite   time.Time
 	firstByte   time.Time
@@ -57,7 +58,7 @@ func (c *clientWriter) sendStreamHeadersLocked() {
 func (c *clientWriter) writeEvents(b []byte, flush bool) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.broken {
+	if c.broken || c.stopped {
 		return http.ErrHandlerTimeout
 	}
 	if !c.headerSent {
@@ -87,7 +88,7 @@ func (c *clientWriter) writeEvents(b []byte, flush bool) error {
 func (c *clientWriter) flush() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.broken && c.headerSent {
+	if !c.broken && !c.stopped && c.headerSent {
 		c.armLocked()
 		if err := c.rc.Flush(); err != nil {
 			c.broken = true
@@ -99,7 +100,11 @@ func (c *clientWriter) flush() {
 func (c *clientWriter) writeJSON(status int, contentType string, body []byte) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.headerSent || c.broken {
+	c.writeJSONLocked(status, contentType, body)
+}
+
+func (c *clientWriter) writeJSONLocked(status int, contentType string, body []byte) {
+	if c.headerSent || c.broken || c.stopped {
 		return
 	}
 	if contentType == "" {
@@ -123,27 +128,37 @@ func (c *clientWriter) writeJSON(status int, contentType string, body []byte) {
 // fail reports an error in whatever form the client can still receive: a
 // proper HTTP status if nothing was sent yet, otherwise an in-band error.
 func (c *clientWriter) fail(status int, errType, msg string, retryAfter time.Duration, raw []byte) {
-	c.mu.Lock()
-	if c.headerSent {
-		defer c.mu.Unlock()
-		if c.broken || !c.stream {
-			return
-		}
-		c.armLocked()
-		if _, err := c.w.Write(c.codec.StreamErrorEvent(errType, msg)); err == nil {
-			_ = c.rc.Flush()
-		}
-		return
-	}
-	c.mu.Unlock()
 	body := raw
 	if body == nil {
 		body = c.codec.ErrorBody(status, errType, msg)
 	}
+	// Hold the lock throughout: the keepalive goroutine may commit stream
+	// headers at any moment, and the header map is not safe for concurrent use.
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.broken || c.stopped {
+		return
+	}
+	if c.headerSent {
+		if !c.stream {
+			return
+		}
+		c.armLocked()
+		if _, err := c.w.Write(c.codec.StreamErrorEvent(errType, msg)); err != nil {
+			c.broken = true
+			return
+		}
+		if err := c.rc.Flush(); err != nil {
+			c.broken = true
+			return
+		}
+		c.lastWrite = time.Now()
+		return
+	}
 	if retryAfter > 0 {
 		c.w.Header().Set("Retry-After", strconv.Itoa(int(retryAfter.Seconds()+0.999)))
 	}
-	c.writeJSON(status, "application/json", body)
+	c.writeJSONLocked(status, "application/json", body)
 }
 
 // keepalive commits stream headers after `early` with a format-native ping
@@ -164,7 +179,9 @@ func (c *clientWriter) keepalive(early, interval time.Duration) {
 			case <-t.C:
 			}
 			c.mu.Lock()
-			if c.broken {
+			// stop() may have run while this goroutine waited for the lock;
+			// after it the ResponseWriter belongs to net/http again.
+			if c.broken || c.stopped {
 				c.mu.Unlock()
 				return
 			}
@@ -203,6 +220,7 @@ func (c *clientWriter) stop() {
 	c.stopOnce.Do(func() {
 		close(c.stopc)
 		c.mu.Lock()
+		c.stopped = true
 		_ = c.rc.SetWriteDeadline(time.Time{})
 		c.mu.Unlock()
 	})

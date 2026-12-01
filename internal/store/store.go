@@ -39,6 +39,7 @@ type Record struct {
 	Reasoning     int64     `json:"reasoning_tokens"`
 	Cost          float64   `json:"cost_usd"`
 	Error         string    `json:"error,omitempty"`
+	EndUser       string    `json:"end_user,omitempty"` // person a service key acted for
 }
 
 type Store struct {
@@ -79,6 +80,14 @@ CREATE TABLE IF NOT EXISTS usage_daily (
   cost REAL NOT NULL DEFAULT 0,
   PRIMARY KEY (day, client_key, provider, model)
 );
+CREATE TABLE IF NOT EXISTS usage_end_user (
+  day TEXT NOT NULL, end_user TEXT NOT NULL, client_key TEXT NOT NULL,
+  requests INTEGER NOT NULL DEFAULT 0, errors INTEGER NOT NULL DEFAULT 0,
+  input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
+  cost REAL NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, end_user, client_key)
+);
+CREATE INDEX IF NOT EXISTS usage_end_user_user ON usage_end_user(end_user, day);
 `
 
 func Open(dir string, retainDays int) (*Store, error) {
@@ -107,6 +116,14 @@ func Open(dir string, retainDays int) (*Store, error) {
 		if _, err := db.Exec(`ALTER TABLE requests ADD COLUMN cost REAL NOT NULL DEFAULT 0`); err != nil {
 			db.Close()
 			return nil, fmt.Errorf("migrate requests.cost: %w", err)
+		}
+	}
+	var hasEndUser int
+	_ = db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('requests') WHERE name='end_user'`).Scan(&hasEndUser)
+	if hasEndUser == 0 {
+		if _, err := db.Exec(`ALTER TABLE requests ADD COLUMN end_user TEXT NOT NULL DEFAULT ''`); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("migrate requests.end_user: %w", err)
 		}
 	}
 	var hasRollup int
@@ -192,14 +209,15 @@ func (s *Store) insert(rs []Record) error {
 	if err != nil {
 		return err
 	}
-	st, err := tx.Prepare(`INSERT INTO requests (ts,client_key,client_format,model,provider,account,upstream_model,status,stream,passthrough,attempts,ttfb_ms,duration_ms,input_tokens,output_tokens,cache_read,cache_write,reasoning,cost,error) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+	st, err := tx.Prepare(`INSERT INTO requests (ts,client_key,client_format,model,provider,account,upstream_model,status,stream,passthrough,attempts,ttfb_ms,duration_ms,input_tokens,output_tokens,cache_read,cache_write,reasoning,cost,error,end_user) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		tx.Rollback()
 		return err
 	}
 	roll := map[rollKey]*rollVal{}
+	eroll := map[endUserKey]*rollVal{}
 	for _, r := range rs {
-		if _, err := st.Exec(r.TS.UnixMilli(), r.ClientKey, r.ClientFormat, r.Model, r.Provider, r.Account, r.UpstreamModel, r.Status, b2i(r.Stream), b2i(r.Passthrough), r.Attempts, r.TTFBms, r.DurationMs, r.InputTokens, r.OutputTokens, r.CacheRead, r.CacheWrite, r.Reasoning, r.Cost, r.Error); err != nil {
+		if _, err := st.Exec(r.TS.UnixMilli(), r.ClientKey, r.ClientFormat, r.Model, r.Provider, r.Account, r.UpstreamModel, r.Status, b2i(r.Stream), b2i(r.Passthrough), r.Attempts, r.TTFBms, r.DurationMs, r.InputTokens, r.OutputTokens, r.CacheRead, r.CacheWrite, r.Reasoning, r.Cost, r.Error, r.EndUser); err != nil {
 			st.Close()
 			tx.Rollback()
 			return err
@@ -211,9 +229,22 @@ func (s *Store) insert(rs []Record) error {
 			roll[k] = v
 		}
 		v.add(r)
+		if r.EndUser != "" {
+			ek := endUserKey{k.day, r.EndUser, r.ClientKey}
+			ev := eroll[ek]
+			if ev == nil {
+				ev = &rollVal{}
+				eroll[ek] = ev
+			}
+			ev.add(r)
+		}
 	}
 	st.Close()
 	if err := upsertRollup(tx, roll); err != nil {
+		tx.Rollback()
+		return err
+	}
+	if err := upsertEndUserRollup(tx, eroll); err != nil {
 		tx.Rollback()
 		return err
 	}
@@ -221,6 +252,27 @@ func (s *Store) insert(rs []Record) error {
 }
 
 type rollKey struct{ day, key, provider, model string }
+
+type endUserKey struct{ day, user, key string }
+
+func upsertEndUserRollup(tx *sql.Tx, roll map[endUserKey]*rollVal) error {
+	if len(roll) == 0 {
+		return nil
+	}
+	st, err := tx.Prepare(`INSERT INTO usage_end_user (day,end_user,client_key,requests,errors,input_tokens,output_tokens,cost) VALUES (?,?,?,?,?,?,?,?)
+ON CONFLICT(day,end_user,client_key) DO UPDATE SET requests=requests+excluded.requests, errors=errors+excluded.errors,
+input_tokens=input_tokens+excluded.input_tokens, output_tokens=output_tokens+excluded.output_tokens, cost=cost+excluded.cost`)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	for k, v := range roll {
+		if _, err := st.Exec(k.day, k.user, k.key, v.requests, v.errors, v.in, v.out, v.cost); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 type rollVal struct {
 	requests, errors, in, out, cr, cw int64
@@ -278,6 +330,7 @@ type Query struct {
 	BeforeID int64
 	Provider string
 	Model    string
+	EndUser  string
 	Errors   bool
 }
 
@@ -296,10 +349,13 @@ func (s *Store) Requests(ctx context.Context, q Query) ([]Record, error) {
 	if q.Model != "" {
 		where, args = append(where, "model = ?"), append(args, q.Model)
 	}
+	if q.EndUser != "" {
+		where, args = append(where, "end_user = ?"), append(args, q.EndUser)
+	}
 	if q.Errors {
 		where = append(where, "status >= 400")
 	}
-	sqlq := `SELECT id,ts,client_key,client_format,model,provider,account,upstream_model,status,stream,passthrough,attempts,ttfb_ms,duration_ms,input_tokens,output_tokens,cache_read,cache_write,reasoning,cost,error FROM requests`
+	sqlq := `SELECT id,ts,client_key,client_format,model,provider,account,upstream_model,status,stream,passthrough,attempts,ttfb_ms,duration_ms,input_tokens,output_tokens,cache_read,cache_write,reasoning,cost,error,end_user FROM requests`
 	if len(where) > 0 {
 		sqlq += " WHERE " + strings.Join(where, " AND ")
 	}
@@ -316,7 +372,7 @@ func (s *Store) Requests(ctx context.Context, q Query) ([]Record, error) {
 		var ts int64
 		var stream, pass int
 		var errs sql.NullString
-		if err := rows.Scan(&r.ID, &ts, &r.ClientKey, &r.ClientFormat, &r.Model, &r.Provider, &r.Account, &r.UpstreamModel, &r.Status, &stream, &pass, &r.Attempts, &r.TTFBms, &r.DurationMs, &r.InputTokens, &r.OutputTokens, &r.CacheRead, &r.CacheWrite, &r.Reasoning, &r.Cost, &errs); err != nil {
+		if err := rows.Scan(&r.ID, &ts, &r.ClientKey, &r.ClientFormat, &r.Model, &r.Provider, &r.Account, &r.UpstreamModel, &r.Status, &stream, &pass, &r.Attempts, &r.TTFBms, &r.DurationMs, &r.InputTokens, &r.OutputTokens, &r.CacheRead, &r.CacheWrite, &r.Reasoning, &r.Cost, &errs, &r.EndUser); err != nil {
 			return nil, err
 		}
 		r.TS = time.UnixMilli(ts)

@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Project-by-Myself/clirouter/internal/providers"
+
 	"github.com/Project-by-Myself/clirouter/internal/cloudauth"
 	"github.com/Project-by-Myself/clirouter/internal/config"
 )
@@ -224,17 +226,7 @@ func family(model string) string {
 	return "other"
 }
 
-func typeFamily(t string) string {
-	switch t {
-	case "anthropic", "claude-oauth":
-		return "anthropic"
-	case "gemini", "vertex", "gemini-cli":
-		return "gemini"
-	case "openai", "codex", "azure-openai":
-		return "openai"
-	}
-	return "other" // openai-compatible, ollama, bedrock (model ids are provider-specific)
-}
+func typeFamily(t string) string { return providers.Family(t) }
 
 // Pick chooses an account of t's provider. When every account is cooling
 // down it returns nil and the shortest remaining wait.

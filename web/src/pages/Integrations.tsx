@@ -5,6 +5,7 @@ import { Icon, type IconName } from "../icons";
 import { useConfig, useStatus } from "../store";
 import { CopyButton } from "../ui";
 import { fmtMs, isMasked, resolveHost } from "../util";
+import { ModelSelect, clientModelIds } from "../modelselect";
 
 type Tool = "claude" | "codex" | "openai" | "gemini" | "curl";
 type OS = "unix" | "windows";
@@ -138,7 +139,7 @@ export default function Integrations() {
                 npm: "@ai-sdk/openai-compatible",
                 name: "clirouter",
                 options: { baseURL: `${base}/v1`, apiKey: key },
-                models: Object.fromEntries((models.length ? models.slice(0, 8).map((x) => x.id) : [m]).map((id) => [id, { name: id }])),
+                models: Object.fromEntries((models.length ? clientModelIds(models).slice(0, 8) : [m]).map((id) => [id, { name: id }])),
               },
             },
           },
@@ -278,25 +279,12 @@ export default function Integrations() {
           </div>
           <div className="field">
             <label htmlFor="int-model">{t("int.model")}</label>
-            <select id="int-model" className="input mono" value={model} onChange={(e) => setModel(e.target.value)}>
-              {models.length === 0 && <option value="">{t("int.noModels")}</option>}
-              {models.map((x) => (
-                <option key={x.id} value={x.id}>
-                  {x.id} ({x.owner})
-                </option>
-              ))}
-            </select>
+            <ModelSelect id="int-model" value={model} onChange={setModel} models={models} emptyLabel={t("int.noModels")} />
           </div>
           {tool === "claude" && (
             <div className="field">
               <label htmlFor="int-fast">{t("int.fastModel")}</label>
-              <select id="int-fast" className="input mono" value={fast} onChange={(e) => setFast(e.target.value)}>
-                {models.map((x) => (
-                  <option key={x.id} value={x.id}>
-                    {x.id} ({x.owner})
-                  </option>
-                ))}
-              </select>
+              <ModelSelect id="int-fast" value={fast} onChange={setFast} models={models} emptyLabel={t("int.noModels")} />
             </div>
           )}
         </div>

@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -71,6 +72,9 @@ func New(path string, cfg *config.Config, st *store.Store, log *slog.Logger, sta
 	}
 	return s
 }
+
+// Inflight is the number of inference requests still being served.
+func (s *Server) Inflight() int64 { return s.h.Metrics.Inflight() }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
@@ -201,20 +205,30 @@ func (s *Server) models(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": out, "has_more": false})
 }
 
-type modelName struct{ id, owner string }
+// modelName is one routable name shown to clients and the dashboard.
+type modelName struct {
+	id, owner string
+	kind      string   // combo | alias | model | pinned
+	target    string   // alias: what it points to
+	providers []string // model: every enabled provider serving it, in config order
+}
 
+// modelNames lists combos, aliases and models. A model served by one
+// provider appears once by its plain name; only when several providers serve
+// it are the provider-pinned "provider/model" forms listed too, since only
+// then do they route differently. Pinned names always work when typed.
 func (s *Server) modelNames() []modelName {
 	cfg := s.h.Runtime().Cfg
 	seen := map[string]bool{}
 	var out []modelName
-	add := func(id, owner string) {
-		if id != "" && !seen[id] {
-			seen[id] = true
-			out = append(out, modelName{id, owner})
+	add := func(n modelName) {
+		if n.id != "" && !seen[n.id] {
+			seen[n.id] = true
+			out = append(out, n)
 		}
 	}
 	for _, c := range cfg.Combos {
-		add(c.Name, "combo")
+		add(modelName{id: c.Name, owner: "combo", kind: "combo"})
 	}
 	aliases := make([]string, 0, len(cfg.Aliases))
 	for a := range cfg.Aliases {
@@ -222,18 +236,44 @@ func (s *Server) modelNames() []modelName {
 	}
 	sort.Strings(aliases)
 	for _, a := range aliases {
-		add(a, "alias")
+		add(modelName{id: a, owner: "alias", kind: "alias", target: cfg.Aliases[a]})
+	}
+	var order []string
+	servedBy := map[string][]string{}
+	note := func(m, pid string) {
+		if m == "" || slices.Contains(servedBy[m], pid) {
+			return
+		}
+		if servedBy[m] == nil {
+			order = append(order, m)
+		}
+		servedBy[m] = append(servedBy[m], pid)
 	}
 	for _, p := range cfg.Providers {
 		if p.Disabled {
 			continue
 		}
 		for _, m := range p.Models {
-			add(m, p.ID)
-			add(p.ID+"/"+m, p.ID)
+			note(m, p.ID)
 		}
+		mapped := make([]string, 0, len(p.ModelMap))
 		for m := range p.ModelMap {
-			add(m, p.ID)
+			mapped = append(mapped, m)
+		}
+		sort.Strings(mapped)
+		for _, m := range mapped {
+			note(m, p.ID)
+		}
+	}
+	for _, m := range order {
+		ps := servedBy[m]
+		add(modelName{id: m, owner: ps[0], kind: "model", providers: ps})
+	}
+	for _, m := range order {
+		if ps := servedBy[m]; len(ps) > 1 {
+			for _, pid := range ps {
+				add(modelName{id: pid + "/" + m, owner: pid, kind: "pinned", providers: []string{pid}})
+			}
 		}
 	}
 	return out
@@ -259,12 +299,15 @@ func writeErr(w http.ResponseWriter, f ir.Format, status int, typ, msg string) {
 func (s *Server) Reload() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Stat before reading: if the file is written again while loading, the
+	// recorded mtime is older than the file and Watch reloads once more.
+	fi, statErr := os.Stat(s.path)
 	cfg, err := config.Load(s.path)
 	if err != nil {
 		return err
 	}
 	s.swap(cfg)
-	if fi, err := os.Stat(s.path); err == nil {
+	if statErr == nil {
 		s.modTime = fi.ModTime()
 	}
 	return nil

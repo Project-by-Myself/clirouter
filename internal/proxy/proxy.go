@@ -257,6 +257,17 @@ func (h *Handler) Serve(w http.ResponseWriter, r *http.Request, cf ir.Format, ur
 		return
 	}
 	defer release()
+	endUser, euRelease, aerr := h.admitEndUser(rt, clientKey, endUserID(r, cf, body), c.model)
+	if aerr != nil {
+		c.errMsg = aerr.msg
+		c.out.fail(aerr.status, aerr.typ, aerr.msg, aerr.retryAfter, nil)
+		return
+	}
+	defer euRelease()
+	c.rec.EndUser = endUser
+	if endUser != "" && !rt.Cfg.EndUsers.ForwardIDs {
+		c.body = stripEndUserID(cf, c.body)
+	}
 	c.admitted = true
 	targets, err := rt.Router.Resolve(c.model)
 	if err != nil {
@@ -653,6 +664,10 @@ func (c *call) pipeTranslated(r io.Reader, upFmt ir.Format) (*failure, bool) {
 	}
 	var buf []byte
 	committed, done, sawFinish := false, false, false
+	// retryable: nothing has reached the client yet, so a failure can still
+	// move to the next account. Aggregating (non-stream) clients see nothing
+	// until the end, so for them every mid-stream failure is retryable.
+	retryable := func() bool { return !committed || enc == nil }
 	var preErr *ir.Event
 	emit := func(ev ir.Event) {
 		if done {
@@ -662,7 +677,7 @@ func (c *call) pipeTranslated(r io.Reader, upFmt ir.Format) (*failure, bool) {
 		case ir.EvUsage:
 			c.usage.Merge(ev.Usage)
 		case ir.EvError:
-			if !committed {
+			if retryable() {
 				e := ev
 				preErr = &e
 				return
@@ -689,7 +704,7 @@ func (c *call) pipeTranslated(r io.Reader, upFmt ir.Format) (*failure, bool) {
 				emit(ir.Event{Kind: ir.EvDone})
 				break
 			}
-			if !committed {
+			if retryable() {
 				return streamBroke(err), false
 			}
 			c.errMsg = "upstream stream ended unexpectedly: " + errText(err)
@@ -697,7 +712,7 @@ func (c *call) pipeTranslated(r io.Reader, upFmt ir.Format) (*failure, bool) {
 			emit(ir.Event{Kind: ir.EvDone})
 			break
 		}
-		if derr := dec.Decode(ev.Name, ev.Data, emit); derr != nil && !committed {
+		if derr := dec.Decode(ev.Name, ev.Data, emit); derr != nil && retryable() {
 			return &failure{Failure: upstream.Failure{Status: 502, Kind: router.FailServer, Action: upstream.NextAccount, Type: "api_error", Message: "bad upstream event: " + derr.Error()}}, false
 		}
 		if preErr != nil {
@@ -806,6 +821,9 @@ func (c *call) finish() {
 		c.h.Usage.Add(usage.Key, c.rec.ClientKey, u)
 		if c.rec.Provider != "" {
 			c.h.Usage.Add(usage.Provider, c.rec.Provider, u)
+		}
+		if c.rec.EndUser != "" {
+			c.h.Usage.Add(usage.EndUser, c.rec.EndUser, u)
 		}
 		if c.h.Alerts != nil && c.rt.Cfg.Alerts.Enabled() && u.Cost+float64(u.Input+u.Output) > 0 {
 			c.h.BudgetAlerts(c.rt, c.rec.ClientKey, c.rec.Provider, false)

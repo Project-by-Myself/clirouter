@@ -58,10 +58,13 @@ export function useSubscriptionConsent(): (oauthType: string) => Promise<boolean
 }
 
 /** Adds accountId to a provider of the matching type (creating one if needed). */
+/** "Attach to" value that always creates a new provider. */
+export const NEW_PROVIDER = "__new__";
+
 export function attachAccount(cfg: Config, oauthType: string, accountId: string, providerId?: string): { next: Config; providerId: string; created: boolean } {
   const next = clone(cfg);
   const ptype = OAUTH_PROVIDER_TYPE[oauthType] || oauthType;
-  let p = providerId ? next.providers.find((x) => x.id === providerId) : next.providers.find((x) => x.type === ptype);
+  let p = providerId === NEW_PROVIDER ? undefined : providerId ? next.providers.find((x) => x.id === providerId) : next.providers.find((x) => x.type === ptype);
   let created = false;
   if (!p) {
     let id = ptype;

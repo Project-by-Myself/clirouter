@@ -26,11 +26,13 @@ var (
 func init() {
 	bi, ok := debug.ReadBuildInfo()
 	if !ok {
+		Version = strings.TrimPrefix(Version, "v")
 		return
 	}
 	if Version == "dev" && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
 		Version = strings.TrimPrefix(bi.Main.Version, "v")
 	}
+	Version = strings.TrimPrefix(Version, "v")
 	dirty := false
 	for _, s := range bi.Settings {
 		switch s.Key {

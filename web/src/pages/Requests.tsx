@@ -7,6 +7,8 @@ import { useConfig } from "../store";
 import type { RecordT } from "../types";
 import { Badge, Drawer, Empty, ErrorNote, StatusCode } from "../ui";
 import { fmtDateTime, fmtMs, fmtNum, fmtTime, fmtUsdFine, isErrStatus } from "../util";
+import { ProviderLogoFor } from "../brand";
+import { clientModelIds } from "../modelselect";
 
 type Tab = "live" | "history";
 const rkey = (r: RecordT) => `${r.ts}|${r.id}`;
@@ -117,8 +119,8 @@ function History({ onSelect, selected }: { onSelect: (r: RecordT) => void; selec
         </select>
         <input className="input mono" style={{ width: 220 }} list="req-models" type="search" aria-label={t("req.model")} placeholder={t("req.modelPh")} value={modelQ} onChange={(e) => setModelQ(e.target.value)} />
         <datalist id="req-models">
-          {models.map((m) => (
-            <option key={m.id} value={m.id} />
+          {clientModelIds(models).map((id) => (
+            <option key={id} value={id} />
           ))}
         </datalist>
         <label className="check small">
@@ -207,8 +209,9 @@ function RecordTable({ rows, onSelect, selected, empty }: { rows?: RecordT[]; on
                   <div className="mono ellipsis" title={r.model}>
                     {r.model || "–"}
                   </div>
-                  <div className="faint small mono ellipsis" title={`${r.provider}/${r.upstream_model}`}>
-                    → {r.provider ? `${r.provider}/${r.upstream_model || r.model}` : "–"}
+                  <div className="req-up" title={`${r.provider}/${r.upstream_model}`}>
+                    {r.provider && <ProviderLogoFor id={r.provider} size={16} />}
+                    <span className="faint small mono ellipsis">→ {r.provider ? `${r.provider}/${r.upstream_model || r.model}` : "–"}</span>
                   </div>
                 </td>
                 <td>
