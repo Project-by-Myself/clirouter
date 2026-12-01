@@ -191,6 +191,7 @@ const vi: GuideContent = {
         "**Ưu tiên**: số nhỏ hơn được thử trước.",
         "Với MiniMax, DeepSeek và các nhà cung cấp kiểu OpenAI-compatible, **bắt buộc** liệt kê model. Với Claude, GPT, Gemini có thể để trống.",
         "Gói đăng ký cá nhân (Claude Pro/Max, ChatGPT Plus…) chỉ nên dùng riêng, lượng nhỏ. Dùng chung cho nhóm hãy dùng API key.",
+        "Câu trả lời của MiniMax lẫn `<think>…</think>`: điền `{ \"reasoning_split\": true }` vào ô **Trường bổ sung trong body**. Chọn MiniMax ở Thiết lập nhanh thì ô này được điền sẵn.",
       ],
     },
     {
@@ -451,6 +452,7 @@ const en: GuideContent = {
         "**Priority**: lower is tried first.",
         "MiniMax, DeepSeek and other OpenAI-compatible vendors **need** a model list. Claude, GPT and Gemini can leave it empty.",
         "Personal subscriptions (Claude Pro/Max, ChatGPT Plus…) are for light personal use. Use API keys for teams.",
+        "MiniMax answers contain `<think>…</think>`: put `{ \"reasoning_split\": true }` in **Extra body fields**. Picking MiniMax under Quick setup fills it in.",
       ],
     },
     {
