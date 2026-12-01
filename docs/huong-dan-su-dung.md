@@ -150,6 +150,9 @@ Vào **Providers → Thêm provider**.
    - **Ngân sách provider**: tiêu quá số tiền này trong kỳ thì clirouter bỏ qua provider đó và dùng
      provider dự phòng.
    - **Ánh xạ model** (`model_map`): ứng dụng gửi tên A, clirouter gửi lên nhà cung cấp tên B.
+   - **Trường bổ sung trong body** (`extra_body`): các trường JSON gửi kèm mọi request tới provider
+     này. Ví dụ MiniMax cần `{ "reasoning_split": true }`, nếu không phần suy nghĩ `<think>…</think>`
+     bị lẫn vào câu trả lời. Chọn MiniMax ở Thiết lập nhanh thì ô này được điền sẵn.
 6. Bấm **Lưu**. Thay đổi có hiệu lực trong khoảng 2 giây, không cần khởi động lại.
 
 > ⚠️ **Gói đăng ký cá nhân** (Claude Pro/Max, ChatGPT Plus…) chỉ nên dùng cho riêng mình với lượng
@@ -437,6 +440,7 @@ providers:
     base_url: https://api.minimax.io/v1
     keys: [env:MINIMAX_KEY_1, env:MINIMAX_KEY_2]   # nhiều key = xoay vòng
     models: [MiniMax-M2]
+    extra_body: { reasoning_split: true }           # tách <think> khỏi câu trả lời
   - id: deepseek
     type: openai-compatible
     base_url: https://api.deepseek.com/v1
@@ -500,6 +504,7 @@ Các loại provider (`type`) được hỗ trợ: `anthropic`, `openai`, `gemin
 | Báo không tìm thấy model | Tên model chưa có trong provider, combo hoặc alias nào | Thêm model vào provider, hoặc tạo alias trỏ tới model đó |
 | Tài khoản luôn ở trạng thái **Lỗi** | API key của provider sai hoặc hết tiền | Xem **Lỗi gần nhất** ở trang **Tài khoản**, thay key rồi bấm **Reset** |
 | Máy khác không vào được dashboard | clirouter chỉ lắng nghe `127.0.0.1` | Đặt `listen: 0.0.0.0:8317` và mật khẩu admin, mở port trên firewall |
+| Câu trả lời có `<think>…</think>` | Model suy luận (MiniMax…) trả phần suy nghĩ lẫn trong nội dung | MiniMax: thêm `extra_body: {reasoning_split: true}` cho provider |
 | Chi phí hiển thị $0 | Model chưa có trong bảng giá | Thêm giá trong **Cài đặt → Bảng giá** |
 
 Kiểm tra nhanh server còn sống:

@@ -454,6 +454,11 @@ func (c *call) attempt(ctx context.Context, t router.Target, a *router.Account) 
 			return &failure{Failure: upstream.Failure{Status: 400, Action: upstream.Fatal, Type: "invalid_request_error", Message: "cannot translate request: " + err.Error()}}, false
 		}
 	}
+	if len(t.Provider.Cfg.ExtraBody) > 0 {
+		if body, err = applyExtraBody(body, t.Provider.Cfg.ExtraBody); err != nil {
+			return &failure{Failure: upstream.Failure{Status: 400, Action: upstream.Fatal, Type: "invalid_request_error", Message: "invalid JSON body"}}, false
+		}
+	}
 	upStream := c.stream || !pass
 
 	client, err := c.rt.Clients.Get(t.Provider.Cfg.Proxy)

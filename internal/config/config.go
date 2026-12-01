@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -192,9 +193,13 @@ type Provider struct {
 	Models   []string          `yaml:"models,omitempty" json:"models"`
 	ModelMap map[string]string `yaml:"model_map,omitempty" json:"model_map"`
 	Headers  map[string]string `yaml:"headers,omitempty" json:"headers"`
-	Proxy    string            `yaml:"proxy,omitempty" json:"proxy"`
-	Priority int               `yaml:"priority,omitempty" json:"priority"`
-	Disabled bool              `yaml:"disabled,omitempty" json:"disabled"`
+	// ExtraBody adds top-level fields to every request body sent to this
+	// provider, e.g. {reasoning_split: true} for MiniMax. Existing fields
+	// with the same name are overwritten.
+	ExtraBody map[string]any `yaml:"extra_body,omitempty" json:"extra_body,omitempty"`
+	Proxy     string         `yaml:"proxy,omitempty" json:"proxy"`
+	Priority  int            `yaml:"priority,omitempty" json:"priority"`
+	Disabled  bool           `yaml:"disabled,omitempty" json:"disabled"`
 	// Per-provider overrides; zero means use the global timeout.
 	FirstByte Duration `yaml:"first_byte,omitempty" json:"first_byte"`
 	Idle      Duration `yaml:"idle,omitempty" json:"idle"`
@@ -386,6 +391,9 @@ func (c *Config) Validate() error {
 		}
 		if p.BudgetUSD < 0 || !validPeriod(p.BudgetPeriod) {
 			errs = append(errs, fmt.Errorf("provider %q: budget_usd must be >= 0 and budget_period one of daily, weekly, monthly, total", p.ID))
+		}
+		if err := checkExtraBody(p.ExtraBody); err != nil {
+			errs = append(errs, fmt.Errorf("provider %q: extra_body: %w", p.ID, err))
 		}
 	}
 	names := map[string]bool{}
@@ -627,4 +635,23 @@ func writeFile(path string, b []byte) error {
 		return err
 	}
 	return os.Rename(tmp.Name(), path)
+}
+
+// reservedBody are request fields that extra_body must not replace: the
+// router and the format translators own them.
+var reservedBody = map[string]bool{"model": true, "messages": true, "stream": true, "contents": true, "input": true}
+
+func checkExtraBody(m map[string]any) error {
+	for k, v := range m {
+		if strings.TrimSpace(k) == "" {
+			return fmt.Errorf("empty field name")
+		}
+		if reservedBody[k] {
+			return fmt.Errorf("field %q is set by clirouter and cannot be overridden", k)
+		}
+		if _, err := json.Marshal(v); err != nil {
+			return fmt.Errorf("field %q: %v", k, err)
+		}
+	}
+	return nil
 }

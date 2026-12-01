@@ -59,6 +59,9 @@ type Preset struct {
 	// Group orders the picker: GroupMajor first, then subscriptions, other
 	// vendors and local runtimes.
 	Group string `json:"group"`
+	// ExtraBody is a suggested extra_body for the provider (see
+	// config.Provider.ExtraBody).
+	ExtraBody map[string]any `json:"extra_body,omitempty"`
 }
 
 // Preset groups, in display order.
@@ -217,7 +220,9 @@ var presets = []Preset{
 	{ID: "cerebras", Label: "Cerebras", Type: "openai-compatible", BaseURL: "https://api.cerebras.ai/v1", KeyURL: "https://cloud.cerebras.ai"},
 	{ID: "moonshot", Label: "Moonshot (Kimi)", Type: "openai-compatible", BaseURL: "https://api.moonshot.ai/v1", KeyURL: "https://platform.moonshot.ai/console/api-keys"},
 	{ID: "zai", Label: "Z.ai (GLM)", Type: "openai-compatible", BaseURL: "https://api.z.ai/api/paas/v4", KeyURL: "https://z.ai/manage-apikey/apikey-list"},
-	{ID: "minimax", Label: "MiniMax", Type: "openai-compatible", BaseURL: "https://api.minimax.io/v1", KeyURL: "https://platform.minimax.io"},
+	{ID: "minimax", Label: "MiniMax", Type: "openai-compatible", BaseURL: "https://api.minimax.io/v1", KeyURL: "https://platform.minimax.io",
+		// Without it MiniMax-M2+ put their reasoning inside content as <think>…</think>.
+		ExtraBody: map[string]any{"reasoning_split": true}},
 	{ID: "dashscope", Label: "Qwen (DashScope)", Type: "openai-compatible", BaseURL: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", KeyURL: "https://modelstudio.console.alibabacloud.com"},
 	{ID: "nvidia", Label: "NVIDIA NIM", Type: "openai-compatible", BaseURL: "https://integrate.api.nvidia.com/v1", KeyURL: "https://build.nvidia.com"},
 	{ID: "lmstudio", Label: "LM Studio (local)", Type: "openai-compatible", BaseURL: "http://127.0.0.1:1234/v1", Local: true},

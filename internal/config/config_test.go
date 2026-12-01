@@ -100,3 +100,21 @@ func TestCloudProviderValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestExtraBodyValidation(t *testing.T) {
+	for _, tc := range []struct {
+		extra map[string]any
+		ok    bool
+	}{
+		{map[string]any{"reasoning_split": true, "top_k": 40}, true},
+		{map[string]any{"model": "x"}, false},
+		{map[string]any{"messages": []any{}}, false},
+		{map[string]any{" ": 1}, false},
+	} {
+		c := Default()
+		c.Providers = []Provider{{ID: "p", Type: "openai-compatible", BaseURL: "https://example.com/v1", ExtraBody: tc.extra}}
+		if err := c.Validate(); (err == nil) != tc.ok {
+			t.Errorf("%v: got %v", tc.extra, err)
+		}
+	}
+}

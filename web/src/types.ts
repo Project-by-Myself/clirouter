@@ -98,6 +98,7 @@ export interface Provider {
   budget_period?: BudgetPeriod;
   region?: string; // bedrock: AWS region; vertex: Google Cloud location
   project?: string; // vertex: Google Cloud project override
+  extra_body?: Record<string, unknown>; // extra top-level request fields, e.g. MiniMax reasoning_split
 }
 
 export interface Combo {
@@ -297,6 +298,7 @@ export interface ProviderPreset {
   local?: boolean;
   /** major | subscription | other | local (older servers: absent). */
   group?: string;
+  extra_body?: Record<string, unknown>;
 }
 
 /** Fallback when the server predates /admin/api/provider-types. */

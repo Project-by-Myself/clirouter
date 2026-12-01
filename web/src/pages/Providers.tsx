@@ -32,6 +32,7 @@ interface Form {
   budget_period: BudgetPeriod;
   region: string;
   project: string;
+  extra_body: string;
 }
 
 function toForm(p: Provider | null): Form {
@@ -55,8 +56,26 @@ function toForm(p: Provider | null): Form {
     budget_period: p?.budget_period || "monthly",
     region: p?.region || "",
     project: p?.project || "",
+    extra_body: fmtExtraBody(p?.extra_body),
   };
 }
+
+function fmtExtraBody(v?: Record<string, unknown>): string {
+  return v && Object.keys(v).length ? JSON.stringify(v, null, 2) : "";
+}
+
+/** The extra_body textarea as an object; undefined when empty, null when invalid. */
+function parseExtraBody(s: string): Record<string, unknown> | undefined | null {
+  if (!s.trim()) return undefined;
+  try {
+    const v = JSON.parse(s);
+    return v && typeof v === "object" && !Array.isArray(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+const RESERVED_BODY = ["model", "messages", "stream", "contents", "input"];
 
 function splitKeys(s: string): string[] {
   return s
@@ -71,7 +90,7 @@ function mergeKeys(keys: string[], extra: string): string[] {
   return out;
 }
 
-type Errors = Partial<Record<"id" | "type" | "base_url" | "first_byte" | "idle" | "priority" | "model_map" | "headers" | "keys" | "budget_usd" | "region", string>>;
+type Errors = Partial<Record<"id" | "type" | "base_url" | "first_byte" | "idle" | "priority" | "model_map" | "headers" | "keys" | "budget_usd" | "region" | "extra_body", string>>;
 
 /** Key strings that are references, not secrets, and can be shown in full. */
 function isKeyRef(k: string): boolean {
@@ -98,6 +117,9 @@ function validate(f: Form, cfg: Config, t: TFn): Errors {
   if (mm) e.model_map = mm;
   const hh = rowsError(f.headers, t);
   if (hh) e.headers = hh;
+  const xb = parseExtraBody(f.extra_body);
+  if (xb === null) e.extra_body = t("val.jsonObject");
+  else if (xb && Object.keys(xb).some((k) => RESERVED_BODY.includes(k))) e.extra_body = t("val.extraReserved", { keys: RESERVED_BODY.join(", ") });
   return e;
 }
 
@@ -121,6 +143,7 @@ function fromForm(f: Form, base: Provider | null): Provider {
     budget_period: f.budget_period,
     region: REGION_TYPES.has(f.type) ? f.region.trim() || undefined : undefined,
     project: f.type === "vertex" ? f.project.trim() || undefined : undefined,
+    extra_body: parseExtraBody(f.extra_body) || undefined,
   };
 }
 
@@ -372,7 +395,7 @@ function ProviderDrawer({ form, setForm, config, save, onClose }: { form: Form; 
       pid = pr.id;
       for (let i = 2; config.providers.some((p) => p.id === pid); i++) pid = `${pr.id}-${i}`;
     }
-    setForm({ ...form, id: pid, type: pr.type, base_url: pr.base_url, models: pr.models?.length && !form.models.length ? [...pr.models] : form.models });
+    setForm({ ...form, id: pid, type: pr.type, base_url: pr.base_url, models: pr.models?.length && !form.models.length ? [...pr.models] : form.models, extra_body: pr.extra_body && !form.extra_body.trim() ? fmtExtraBody(pr.extra_body) : form.extra_body });
     setFound(null);
   };
 
@@ -687,6 +710,9 @@ function ProviderDrawer({ form, setForm, config, save, onClose }: { form: Form; 
           <KVEditor rows={form.headers} onChange={(r) => set("headers", r)} keyPh="Header" valPh={t("prov.value")} label={t("prov.headers")} addLabel={t("prov.addHeader")} />
           {show("headers") && <div className="error">{show("headers")}</div>}
         </div>
+        <Field label={t("prov.extraBody")} hint={t("prov.extraBodyHint")} error={show("extra_body")}>
+          {(id, d) => <textarea id={id} aria-describedby={d} aria-invalid={!!show("extra_body")} className="input mono" rows={3} spellCheck={false} value={form.extra_body} placeholder={'{ "reasoning_split": true }'} onChange={(e) => set("extra_body", e.target.value)} />}
+        </Field>
         <Switch checked={form.disabled} onChange={(v) => set("disabled", v)} label={t("prov.disableLabel")} />
         <button type="submit" hidden />
       </form>

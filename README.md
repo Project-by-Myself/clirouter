@@ -314,6 +314,12 @@ providers:
     priority: 1                         # lower is tried first
     budget_usd: 10                      # skip this provider once $10 is spent…
     budget_period: monthly              # …this month (falls back to the next target)
+  - id: minimax
+    type: openai-compatible
+    base_url: https://api.minimax.io/v1
+    keys: [env:MINIMAX_API_KEY]
+    models: [MiniMax-M3]
+    extra_body: { reasoning_split: true }  # extra JSON fields on every upstream request
 
 combos:
   - name: coding
