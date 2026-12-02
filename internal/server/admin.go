@@ -84,7 +84,13 @@ func (s *Server) adminAuth(h http.HandlerFunc) http.HandlerFunc {
 				got = strings.TrimSpace(a[7:])
 			}
 			if !config.SecretEqual(got, pw) {
-				s.adminFails.fail(ip)
+				// Only a wrong password counts as a guess. A dashboard opened
+				// on a new origin has no stored password yet and fires several
+				// requests at once; counting those locked people out before
+				// they could even type it.
+				if got != "" {
+					s.adminFails.fail(ip)
+				}
 				jsonErr(w, http.StatusUnauthorized, "invalid admin password")
 				return
 			}
