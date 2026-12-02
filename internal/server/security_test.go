@@ -86,8 +86,9 @@ func TestAdminPasswordAndBruteForce(t *testing.T) {
 	if c, _, _ := do(t, "GET", u, "", "Authorization", "Bearer correct horse battery staple", "Origin", "http://evil.example"); c != 403 {
 		t.Fatalf("cross origin with password: %d", c)
 	}
-	// One failure above (no password) + 9 guesses = 10: the limit.
-	for i := 0; i < 9; i++ {
+	// The request without a password above is not a guess; 10 wrong
+	// passwords reach the limit.
+	for i := 0; i < 10; i++ {
 		if c, _, _ := do(t, "GET", u, "", "Authorization", "Bearer guess"); c != 401 {
 			t.Fatalf("guess %d: %d", i, c)
 		}

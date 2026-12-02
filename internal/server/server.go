@@ -134,11 +134,12 @@ func (s *Server) clientAuth(w http.ResponseWriter, r *http.Request, f ir.Format)
 	if a := r.Header.Get("Authorization"); len(a) > 7 && strings.EqualFold(a[:7], "bearer ") {
 		cand = append(cand, strings.TrimSpace(a[7:]))
 	}
-	name := ""
+	name, sent := "", false
 	for _, c := range cand {
 		if c == "" {
 			continue
 		}
+		sent = true
 		// No early exit: every key is compared so timing does not reveal
 		// which entry matched.
 		for _, k := range keys {
@@ -148,7 +149,9 @@ func (s *Server) clientAuth(w http.ResponseWriter, r *http.Request, f ir.Format)
 		}
 	}
 	if name == "" {
-		s.clientFails.fail(ip)
+		if sent { // a request without any key is not a guess
+			s.clientFails.fail(ip)
+		}
 		writeErr(w, f, http.StatusUnauthorized, "authentication_error", "invalid or missing API key")
 		return "", false
 	}
